@@ -13,8 +13,9 @@ on:
         description: 'Version en brouillon à tester (ex. v4.1.1). Vide : dernière version publiée.'
         required: false
 
+# Lire une version encore en brouillon demande l'accès en écriture (le test ne modifie rien).
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   macos:
