@@ -94,8 +94,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Virtual display
-        run: sudo apt-get update && sudo apt-get install -y xvfb
+      # Les machines GitHub sont des serveurs sans graphisme : on ajoute l'écran virtuel et les
+      # bibliothèques d'affichage (Mesa) présentes sur tout bureau Linux.
+      - name: Virtual display and desktop graphics libraries
+        run: sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgl1 libgles2 libgbm1
       - name: Download draft AppImage
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
