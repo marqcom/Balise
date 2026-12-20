@@ -19,6 +19,10 @@
   <a href="#en-français">Français</a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Balise home: projects grouped in spaces, this week's tasks, machines" width="900" />
+</p>
+
 ---
 
 ## What is Balise?
@@ -33,6 +37,25 @@ Balise wraps the **real, official CLI** in a friendly desktop app:
 - one click **backs up everything** (projects, conversations, notes, organization) into a single `.zip` you can restore on any computer, any OS.
 
 Balise does not replace the assistant and does not proxy your account: it launches the CLI you already use, on your machine, with your settings.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/preview.png" alt="Project overview with an architecture diagram drawn by the AI in the preview panel" /><br/><sub><b>Preview panel</b>: the AI draws diagrams, mock-ups and pages next to your project.</sub></td>
+    <td width="50%"><img src="docs/screenshots/tasks.png" alt="Kanban task board shared with the AI" /><br/><sub><b>Task board</b>: you and the AI share the same board.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/timeline.png" alt="Project timeline with milestones" /><br/><sub><b>Timeline</b>: drag bars to reschedule, milestones and due date.</sub></td>
+    <td><img src="docs/screenshots/automations.png" alt="Automations page with scheduled AI tasks" /><br/><sub><b>Automations</b>: describe it in plain words, the AI sets it up.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/agents.png" alt="Reusable AI agents" /><br/><sub><b>Agents</b>: reusable roles, one click to launch.</sub></td>
+    <td><img src="docs/screenshots/light.png" alt="Light theme" /><br/><sub><b>Light and dark themes</b>, your own accent color and logo.</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots use fictional demo projects.</sub>
 
 ## Install
 

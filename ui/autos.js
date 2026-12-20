@@ -62,7 +62,7 @@ function scheduleText(sc) {
 function whenText(iso) {
   if (!iso) return '';
   const d = new Date(iso), now = new Date();
-  const time = d.toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit' });
+  const time = d.toLocaleTimeString(I18N.locale, { hour: 'numeric', minute: '2-digit' });
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(now)) / 86400000);
   if (diff === 0) return tr('aujourd’hui à {time}', { time });
