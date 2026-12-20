@@ -15,7 +15,7 @@
     "@xterm/xterm": "^5.5.0",
     "geist": "^1.10.0",
     "marked": "^15",
-    "mermaid": "^11"
+    "mermaid": "^13"
   },
   "dependencies": {
     "dompurify": "^3.5.1"
