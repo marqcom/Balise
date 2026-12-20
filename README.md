@@ -112,7 +112,7 @@ Keyboard shortcuts use **Ctrl** on Windows/Linux and **⌘** on macOS (`Ctrl/⌘
 
 ## Privacy & security
 
-- **No telemetry, no account, no server.** Balise only talks to the AI services *you* configure, plus GitHub when you use the GitHub features.
+- **No telemetry, no account, no server.** Balise only talks to the AI services *you* configure, plus GitHub to check for updates and when you use the GitHub features.
 - **API keys** are stored in the system keychain (Windows Credential Manager, macOS Keychain, Secret Service on Linux). They are never written to plain files or included in backups.
 - The local preview/tool server listens on `127.0.0.1` only, with random per-launch tokens; previewed pages are sandboxed.
 - AI output is sanitized before display, and the app runs with a strict Content-Security-Policy.
