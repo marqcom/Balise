@@ -1,0 +1,15 @@
+# Compilations et dépendances
+/src-tauri/target/
+/src-tauri/gen/
+/node_modules/
+# Bibliothèques copiées par scripts/vendor.mjs
+/ui/vendor/
+# Maquettes de travail (données personnelles)
+/design/
+# Divers
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+/ui/fonts/

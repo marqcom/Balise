@@ -1,0 +1,23 @@
+/* Traductions anglaises : html */
+Object.assign(I18N.dict.en, {
+  'Accueil': 'Home',
+  'Conversations': 'Conversations',
+  'Automatisations': 'Automations',
+  'Agents': 'Agents',
+  'Projets': 'Projects',
+  'Nouveau projet, espace, importer…': 'New project, space, import…',
+  'Machines': 'Machines',
+  'Gérer les machines (SSH)': 'Manage machines (SSH)',
+  'Réglages (Ctrl+,)': 'Settings (Ctrl+,)',
+  'Barre latérale (Ctrl+Maj+B)': 'Sidebar (Ctrl+Shift+B)',
+  'Rechercher, lancer une action…': 'Search or run an action…',
+  'Utilisation': 'Usage',
+  'Thème clair / sombre': 'Light / dark theme',
+  'Aperçu et fichiers (Ctrl+Maj+J)': 'Preview and files (Ctrl+Shift+J)',
+  'Réduire': 'Minimize',
+  'Agrandir': 'Maximize',
+  'Fermer': 'Close',
+  'Aperçu': 'Preview',
+  'Fichiers': 'Files',
+  'Clic : aperçu · Double-clic ou glisser : insère le chemin dans la session · Dépose des fichiers ici pour les copier dans le projet.': 'Click: preview · Double-click or drag: insert the path into the session · Drop files here to copy them into the project.',
+});

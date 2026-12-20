@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Balise</title>
+  <script>
+    // Thème appliqué avant l'affichage pour éviter le flash.
+    (function () {
+      var t = 'system'; try { t = JSON.parse(localStorage.getItem('deck.theme')) || 'system'; } catch (e) {}
+      if (t === 'system') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      try { if (JSON.parse(localStorage.getItem('deck.sideCollapsed'))) document.documentElement.classList.add('side-collapsed'); } catch (e) {}
+      try { var a = JSON.parse(localStorage.getItem('deck.accent')); if (a) document.documentElement.style.setProperty('--accent', a); } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="vendor/xterm.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ===================== Barre latérale ===================== -->
+  <aside class="side" id="side">
+    <div class="logo" data-tauri-drag-region>
+      <div class="mark" id="logo-mark"></div>
+      <div class="word" id="app-name">Balise</div>
+    </div>
+    <nav class="nav">
+      <button class="nv on" data-view="work" data-tip="Accueil" data-i18n-tip="Accueil"><i data-icon="home"></i><span class="lbl" data-i18n="Accueil">Accueil</span></button>
+      <button class="nv" data-view="convs" data-tip="Conversations" data-i18n-tip="Conversations"><i data-icon="chat"></i><span class="lbl" data-i18n="Conversations">Conversations</span><span class="cnt" id="nv-live"></span></button>
+      <button class="nv" data-view="autos" data-tip="Automatisations" data-i18n-tip="Automatisations"><i data-icon="bolt"></i><span class="lbl" data-i18n="Automatisations">Automatisations</span><span class="cnt" id="nv-autos"></span></button>
+      <button class="nv" data-view="agents" data-tip="Agents" data-i18n-tip="Agents"><i data-icon="bot"></i><span class="lbl" data-i18n="Agents">Agents</span><span class="cnt" id="nv-agents"></span></button>
+    </nav>
+    <div class="sscroll">
+      <div class="sect">
+        <span class="lbl" data-i18n="Projets">Projets</span>
+        <span class="grow"></span>
+        <button class="sbtn" id="btn-new" data-tip="Nouveau projet, espace, importer…" data-i18n-tip="Nouveau projet, espace, importer…"><i data-icon="plus"></i></button>
+      </div>
+      <div class="plist" id="plist"></div>
+      <button class="inbox-link hidden" id="btn-inbox"></button>
+      <button class="archived-link" id="btn-archived"></button>
+      <div class="sect">
+        <span class="lbl" data-i18n="Machines">Machines</span>
+        <span class="grow"></span>
+        <button class="sbtn" id="btn-machines" data-tip="Gérer les machines (SSH)" data-i18n-tip="Gérer les machines (SSH)"><i data-icon="gear"></i></button>
+      </div>
+      <div class="mlist" id="mlist"></div>
+    </div>
+    <div class="me" id="me" role="button" tabindex="0">
+      <div class="avatar" id="me-avatar">·</div>
+      <div class="me-txt"><b id="me-name">…</b><small id="me-sub"><span class="cdot"></span>…</small></div>
+      <button class="me-gear" id="me-gear" data-tip="Réglages (Ctrl+,)" data-i18n-tip="Réglages (Ctrl+,)"><i data-icon="gear"></i></button>
+    </div>
+    <button class="side-handle" id="side-handle" aria-label="Réduire ou agrandir la barre latérale"><span></span></button>
+  </aside>
+
+  <!-- ===================== Zone principale ===================== -->
+  <div class="main" id="main">
+    <header class="top" data-tauri-drag-region>
+      <button class="ibtn ghost" id="btn-side" data-tip="Barre latérale (Ctrl+Maj+B)" data-i18n-tip="Barre latérale (Ctrl+Maj+B)"><i data-icon="sidebar"></i></button>
+      <div class="crumb" id="crumb" data-tauri-drag-region></div>
+      <div class="grow" data-tauri-drag-region></div>
+      <button class="search" id="btn-search"><i data-icon="search"></i><span data-i18n="Rechercher, lancer une action…">Rechercher, lancer une action…</span><kbd>Ctrl K</kbd></button>
+      <button class="qpill" id="btn-quota" data-tip="Utilisation" data-i18n-tip="Utilisation"></button>
+      <button class="ibtn" id="btn-theme" data-tip="Thème clair / sombre" data-i18n-tip="Thème clair / sombre"></button>
+      <button class="ibtn" id="btn-insp" data-tip="Aperçu et fichiers (Ctrl+Maj+J)" data-i18n-tip="Aperçu et fichiers (Ctrl+Maj+J)"><i data-icon="panel"></i></button>
+      <div class="wc">
+        <button id="wc-min" title="Réduire" data-i18n-title="Réduire"><svg viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor"/></svg></button>
+        <button id="wc-max" title="Agrandir" data-i18n-title="Agrandir"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor"/></svg></button>
+        <button id="wc-close" class="close" title="Fermer" data-i18n-title="Fermer"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+
+    <!-- Vue travail -->
+    <section class="view on" id="view-work">
+      <div class="work" id="work">
+        <div class="center">
+          <div class="tabsbar" id="tabsbar"></div>
+          <div class="stack" id="stack">
+            <div class="home card" id="home"></div>
+            <div class="tcard" id="terms"></div>
+          </div>
+        </div>
+        <div class="splitter" id="split"></div>
+        <aside class="insp card" id="insp">
+          <div class="ihead">
+            <div class="seg" id="itabs">
+              <button data-p="preview" class="on"><span data-i18n="Aperçu">Aperçu</span><span class="pip" id="pv-pip"></span></button>
+              <button data-p="files" data-i18n="Fichiers">Fichiers</button>
+            </div>
+          </div>
+          <div class="ipanel on" id="p-preview">
+            <div class="recents" id="recents"></div>
+            <div class="pvbar" id="pvbar"></div>
+            <div class="ctrl" id="pvctrl"></div>
+            <div class="stage" id="stage"></div>
+            <div class="finfo" id="finfo"></div>
+          </div>
+          <div class="ipanel" id="p-files">
+            <div class="exhead" id="exhead"></div>
+            <div class="extree" id="extree"></div>
+            <div class="exhint" data-i18n="Clic : aperçu · Double-clic ou glisser : insère le chemin dans la session · Dépose des fichiers ici pour les copier dans le projet.">Clic : aperçu · Double-clic ou glisser : insère le chemin dans la session · Dépose des fichiers ici pour les copier dans le projet.</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="view page" id="view-convs"></section>
+    <section class="view page" id="view-autos"></section>
+    <section class="view page" id="view-agents"></section>
+    <section class="view page" id="view-conn"></section>
+    <section class="view page" id="view-env"></section>
+    <section class="view page" id="view-settings"></section>
+  </div>
+</div>
+
+<div class="drop-hint" id="drop-hint"></div>
+<div id="layer"></div>
+<div id="menu" class="menu"></div>
+<div id="pop" class="pop"></div>
+<div id="tip" class="tip"></div>
+<div id="toasts"></div>
+<div id="drag-ghost" class="drag-ghost"></div>
+
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="vendor/addon-web-links.js"></script>
+<script src="vendor/addon-unicode11.js"></script>
+<script src="vendor/addon-webgl.js"></script>
+<script src="vendor/marked.umd.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/mermaid.min.js"></script>
+<script src="i18n.js"></script>
+<script src="i18n/en/app.js"></script>
+<script src="i18n/en/projects.js"></script>
+<script src="i18n/en/pages.js"></script>
+<script src="i18n/en/env.js"></script>
+<script src="i18n/en/autos.js"></script>
+<script src="i18n/en/html.js"></script>
+<script src="pages.js"></script>
+<script src="env.js"></script>
+<script src="projects.js"></script>
+<script src="autos.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

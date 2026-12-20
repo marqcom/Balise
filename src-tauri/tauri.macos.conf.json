@@ -1,0 +1,25 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Balise",
+        "width": 1600,
+        "height": 960,
+        "minWidth": 960,
+        "minHeight": 600,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 22
+        },
+        "dragDropEnabled": true,
+        "backgroundColor": "#0E0F13",
+        "maximized": true,
+        "shadow": true
+      }
+    ]
+  }
+}

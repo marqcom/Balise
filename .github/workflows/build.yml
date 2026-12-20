@@ -1,0 +1,79 @@
+# Compile Balise sur Windows, macOS et Linux.
+# - À chaque push sur main et chaque pull request : vérification de la compilation et des tests.
+# - À chaque tag « v* » (ex. v4.0.0) : installateurs publiés dans un brouillon de Release GitHub.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+          - platform: ubuntu-22.04
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libdbus-1-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Frontend libraries
+        run: |
+          npm ci
+          node scripts/vendor.mjs
+
+      - name: Unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      - name: Check build (no release)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        run: npx tauri build ${{ matrix.args }} --no-bundle
+
+      - name: Build installers and publish draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Balise ${{ github.ref_name }}'
+          releaseBody: 'Download the installer for your system below. See the README for installation steps.'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
