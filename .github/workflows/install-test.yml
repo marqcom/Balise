@@ -26,7 +26,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download draft archive
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
@@ -57,7 +57,7 @@ jobs:
           pkill -x balise || true
       - name: Screenshot
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshot-${{ matrix.runner }}
           path: ${{ runner.temp }}/balise-*.png
@@ -68,7 +68,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download draft installer
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         shell: pwsh
@@ -102,7 +102,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Les machines GitHub sont des serveurs sans graphisme : on ajoute l'écran virtuel et les
       # bibliothèques d'affichage (Mesa) présentes sur tout bureau Linux.
       - name: Virtual display and desktop graphics libraries
