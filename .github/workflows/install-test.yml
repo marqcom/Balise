@@ -1,8 +1,8 @@
-# Vérifie, sur de vrais Mac de GitHub (Apple Silicon et Intel), que la commande d'installation
-# macOS fonctionne et que Balise démarre bien (pas tué par Gatekeeper).
+# Vérifie, sur de vrais Mac (Apple Silicon et Intel) et un vrai Windows de GitHub, que les commandes d'installation
+# fonctionnent et que Balise démarre bien (pas bloqué par Gatekeeper ni SmartScreen).
 # - À chaque publication de version : teste la dernière version publiée.
-# - À la main (Actions › macOS install test › Run workflow) : teste une version encore en brouillon.
-name: macOS install test
+# - À la main (Actions › Install test › Run workflow) : teste une version encore en brouillon.
+name: Install test
 
 on:
   release:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  install:
+  macos:
     strategy:
       fail-fast: false
       matrix:
@@ -53,3 +53,33 @@ jobs:
           fi
           echo "Balise tourne"
           pkill -x balise || true
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download draft installer
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" -p '*_x64-setup.exe' -D "$env:RUNNER_TEMP"
+          $f = Get-ChildItem "$env:RUNNER_TEMP\*_x64-setup.exe" | Select-Object -First 1
+          "BALISE_INSTALLER=$($f.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Install with the one-line command
+        shell: powershell
+        env:
+          BALISE_NO_OPEN: '1'
+        run: .\scripts\install-windows.ps1
+      - name: Launch Balise for 15 seconds
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\Balise\balise.exe"
+          (Get-Item $exe).VersionInfo.ProductVersion
+          Start-Process $exe
+          Start-Sleep 15
+          if (-not (Get-Process -Name balise -ErrorAction SilentlyContinue)) { Write-Error 'Balise ne tourne pas'; exit 1 }
+          'Balise tourne'
+          Stop-Process -Name balise -Force
