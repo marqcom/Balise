@@ -65,6 +65,13 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: npx tauri build ${{ matrix.args }} --no-bundle
 
+      - name: Release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          { echo 'body<<NOTES_EOF'; cat RELEASE_NOTES.md; echo; echo 'NOTES_EOF'; } >> "$GITHUB_OUTPUT"
+
       - name: Build installers and publish draft release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: tauri-apps/tauri-action@v0
@@ -76,9 +83,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Balise ${{ github.ref_name }}'
-          releaseBody: |
-            Download the installer for your system below (see the README for installation steps).
-            Already installed? Balise updates itself automatically.
+          releaseBody: ${{ steps.notes.outputs.body }}
           includeUpdaterJson: true
           releaseDraft: true
           prerelease: false

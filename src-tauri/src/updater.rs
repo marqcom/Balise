@@ -1,4 +1,4 @@
-//! Mises à jour automatiques : Balise lit `latest.json` de la dernière version publiée sur GitHub,
+//! Mises à jour automatiques (proposées, ou imposées si la note de version contient [critique]) : Balise lit `latest.json` de la dernière version publiée sur GitHub,
 //! vérifie la signature de la mise à jour (clé publique dans tauri.conf.json), l'installe puis redémarre.
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};

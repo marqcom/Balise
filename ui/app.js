@@ -1243,6 +1243,12 @@ function relocalize() {
   if (typeof renderMachines === 'function') renderMachines();
   setView(S.view);
 }
+/** Onglet de réglages affiché (mémorisé). */
+const setTab = () => { const t = LS.get('setTab', 'general'); return ['general', 'look', 'term', 'data', 'keys', 'about'].includes(t) ? t : 'general'; };
+function showSetSec(k) {
+  $$('#view-settings .set-sec').forEach((x) => x.classList.toggle('on', x.dataset.sec === k));
+  $$('#view-settings .set-nav button').forEach((b) => b.classList.toggle('on', b.dataset.sec === k));
+}
 function renderSettings() {
   const s = S.settings; const page = $('#view-settings');
   const theme = s.theme || 'system';
@@ -1250,19 +1256,22 @@ function renderSettings() {
   const keys = [['Ctrl K', 'Palette de commandes (hors terminal)'], ['Ctrl Maj P', 'Palette de commandes (partout)'], ['Ctrl Maj T', 'Lancer l’IA'], ['Ctrl Maj W', 'Fermer l’onglet'], ['Ctrl Tab', 'Onglet suivant'], ['Ctrl Maj B', 'Barre latérale'], ['Ctrl Maj J', 'Inspecteur'], ['Ctrl Maj F', 'Mode focus'], ['Alt 1 et 2', 'Aperçu, Fichiers'], ['Ctrl ,', 'Réglages'], ['Maj Entrée', 'Nouvelle ligne dans la session']];
   page.innerHTML = `<div class="page-in">
     <div class="ph"><div><h2>${tr('Réglages')}</h2><p>${tr('Les changements sont enregistrés automatiquement.')}</p></div></div>
-    <div class="card set-card"><h3>${tr('PERSONNALISATION')}</h3>
-      <div class="set"><div><h4>${tr('Aperçu')}</h4><p>${tr('Le logo, le nom et la couleur s’appliquent à toute l’interface, au terminal et à l’icône de la barre des tâches.')}</p></div>
-        <div class="brand-prev"><div class="bp light"><div class="mark brand-mark"></div><span>${esc(appName())}</span></div><div class="bp dark"><div class="mark brand-mark"></div><span>${esc(appName())}</span></div></div></div>
-      <div class="set"><div><h4>${tr('Couleur principale')}</h4><p>${tr('Boutons, sélection, curseur du terminal, logo.')}</p></div>
-        <div class="accents">${ACCENTS.map(([c, n]) => `<button class="acc ${accent().toLowerCase() === c.toLowerCase() ? 'on' : ''}" data-c="${c}" data-tip="${tr(n)}" style="background:${c}"></button>`).join('')}
-          <label class="acc custom" data-tip="${tr('Couleur personnalisée')}"><input type="color" id="st-accent" value="${accent()}"><span>${svg('palette')}</span></label><code class="mono dim">${accent().toUpperCase()}</code></div></div>
-      <div class="set"><div><h4>${tr('Nom du logiciel')}</h4><p>${tr('Affiché dans la barre latérale et le titre de la fenêtre.')}</p></div><div><input class="inp" id="st-name" maxlength="24" value="${esc(appName())}"></div></div>
-      <div class="set"><div><h4>${tr('Logo')}</h4><p>${tr('Le logo Balise prend la couleur principale. Tu peux aussi utiliser ta propre image (PNG, JPG, SVG).')}</p></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-logo">${ico('img')}${tr('Choisir une image…')}</button>${s.logo ? `<button class="btn soft" id="st-logo-reset">${ico('reload')}${tr('Revenir au logo Balise')}</button>` : ''}</div></div>
-      <div class="set"><div><h4>${tr('Ton nom')}</h4><p>${tr('Affiché en bas à gauche. Vide : nom du compte connecté.')}</p></div><div><input class="inp" id="st-user" maxlength="40" placeholder="${tr('Automatique')}" value="${esc(s.user_name || '')}"></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('APPARENCE')}</h3>
+    <div class="set-layout">
+    <nav class="set-nav">${[['general', 'home', 'Général'], ['look', 'palette', 'Apparence'], ['term', 'term', 'Terminal et aperçu'], ['data', 'archive', 'Données'], ['keys', 'keyboard', 'Raccourcis'], ['about', 'info', 'À propos']].map(([k, i, t]) => `<button data-sec="${k}" class="${setTab() === k ? 'on' : ''}">${ico(i)}<span>${tr(t)}</span>${k === 'about' && UPDATE.last ? '<i class="upd-dot"></i>' : ''}</button>`).join('')}</nav>
+    <div class="set-main">
+    <section class="set-sec" data-sec="general">
+      <div class="card set-card"><h3>${tr('GÉNÉRAL')}</h3>
       <div class="set"><div><h4>${tr('Langue')}</h4><p>${tr('Langue de l’interface et des réponses de l’IA.')}</p></div><div><div class="seg inline" id="st-lang">${langs.map(([k, n]) => `<button data-v="${k}" class="${(s.language || '') === k ? 'on' : ''}">${esc(n)}</button>`).join('')}</div></div></div>
+      <div class="set"><div><h4>${tr('Ton nom')}</h4><p>${tr('Affiché en bas à gauche. Vide : nom du compte connecté.')}</p></div><div><input class="inp" id="st-user" maxlength="40" placeholder="${tr('Automatique')}" value="${esc(s.user_name || '')}"></div></div>
+      <div class="set"><div><h4>${tr('Notifications')}</h4><p>${tr('Quand l’IA termine une longue tâche en arrière-plan.')}</p></div><div><label class="row2" id="st-notify"><span class="toggle ${s.notify !== false ? 'on' : ''}"></span>${tr('Me prévenir quand l’IA a terminé')}</label></div></div>
+      </div>
+      <div class="card set-card"><h3>${tr('DÉMARRAGE ET ARRIÈRE-PLAN')}</h3>
+      <div class="set"><div><h4>${tr('Démarrage')}</h4><p>${tr('Lancé discrètement à l’ouverture de la session, prêt pour les automatisations.')}</p></div><div><label class="row2" id="st-auto"><span class="toggle" id="st-auto-t"></span>${tr('Lancer {app} au démarrage de l’ordinateur', { app: esc(appName()) })}</label></div></div>
+      <div class="set"><div><h4>${tr('Rester actif')}</h4><p>${tr('Pour que les automatisations continuent : fermer la fenêtre réduit {app} dans la zone de notification (barre des tâches ou barre des menus). Clic droit sur son icône › Quitter complètement.', { app: esc(appName()) })}</p></div><div><label class="row2" id="st-keep"><span class="toggle ${s.keep_running !== false ? 'on' : ''}"></span>${tr('Garder actif quand je ferme la fenêtre')}</label></div></div>
+      </div>
+    </section>
+    <section class="set-sec" data-sec="look">
+      <div class="card set-card"><h3>${tr('THÈME ET DISPOSITION')}</h3>
       <div class="set"><div><h4>${tr('Thème')}</h4><p>${tr('Clair, sombre, ou selon le système.')}</p></div>
         <div class="themes">
           <button class="th ${theme === 'light' ? 'on' : ''}" data-t="light"><div class="pv"><div class="l1"></div><div class="l2"><div class="b1" style="background:#fff;width:80%"></div><div class="b1" style="background:#FF5F1F;width:45%"></div></div></div><span>${tr('Clair')}</span></button>
@@ -1272,40 +1281,63 @@ function renderSettings() {
       <div class="set"><div><h4>${tr('Disposition')}</h4><p>${tr('Libère de la place pour le terminal.')}</p></div><div>
         <label class="row2" id="st-side"><span class="toggle ${document.documentElement.classList.contains('side-collapsed') ? 'on' : ''}"></span>${tr('Barre latérale compacte (icônes seules)')}</label>
         <label class="row2" id="st-insp"><span class="toggle ${$('#work').classList.contains('noinsp') ? '' : 'on'}"></span>${tr('Afficher le panneau de droite (aperçu, fichiers)')}</label></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('SESSIONS ET TERMINAL')}</h3>
+      </div>
+      <div class="card set-card"><h3>${tr('PERSONNALISATION')}</h3>
+      <div class="set"><div><h4>${tr('Aperçu')}</h4><p>${tr('Le logo, le nom et la couleur s’appliquent à toute l’interface, au terminal et à l’icône de la barre des tâches.')}</p></div>
+        <div class="brand-prev"><div class="bp light"><div class="mark brand-mark"></div><span>${esc(appName())}</span></div><div class="bp dark"><div class="mark brand-mark"></div><span>${esc(appName())}</span></div></div></div>
+      <div class="set"><div><h4>${tr('Couleur principale')}</h4><p>${tr('Boutons, sélection, curseur du terminal, logo.')}</p></div>
+        <div class="accents">${ACCENTS.map(([c, n]) => `<button class="acc ${accent().toLowerCase() === c.toLowerCase() ? 'on' : ''}" data-c="${c}" data-tip="${tr(n)}" style="background:${c}"></button>`).join('')}
+          <label class="acc custom" data-tip="${tr('Couleur personnalisée')}"><input type="color" id="st-accent" value="${accent()}"><span>${svg('palette')}</span></label><code class="mono dim">${accent().toUpperCase()}</code></div></div>
+      <div class="set"><div><h4>${tr('Nom du logiciel')}</h4><p>${tr('Affiché dans la barre latérale et le titre de la fenêtre.')}</p></div><div><input class="inp" id="st-name" maxlength="24" value="${esc(appName())}"></div></div>
+      <div class="set"><div><h4>${tr('Logo')}</h4><p>${tr('Le logo Balise prend la couleur principale. Tu peux aussi utiliser ta propre image (PNG, JPG, SVG).')}</p></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-logo">${ico('img')}${tr('Choisir une image…')}</button>${s.logo ? `<button class="btn soft" id="st-logo-reset">${ico('reload')}${tr('Revenir au logo Balise')}</button>` : ''}</div></div>
+      </div>
+    </section>
+    <section class="set-sec" data-sec="term">
+      <div class="card set-card"><h3>${tr('TERMINAL')}</h3>
       <div class="set"><div><h4>${tr('Couleurs du terminal')}</h4><p>${tr('Le terminal peut suivre le thème de l’interface ou rester sombre.')}</p></div><div><div class="seg inline" id="st-tt"><button data-v="auto" class="${(s.term_theme || 'auto') === 'auto' ? 'on' : ''}">${tr('Suivre le thème')}</button><button data-v="dark" class="${s.term_theme === 'dark' ? 'on' : ''}">${tr('Toujours sombre')}</button></div></div></div>
       <div class="set"><div><h4>${tr('Taille du texte')}</h4><p>${tr('Dans le terminal.')}</p></div><div class="irow" style="max-width:220px"><input class="inp" type="number" min="9" max="24" id="st-font" value="${s.font_size}"><span class="dim">px</span></div></div>
-      <div class="set"><div><h4>${tr('Notifications')}</h4><p>${tr('Quand l’IA termine une longue tâche en arrière-plan.')}</p></div><div><label class="row2" id="st-notify"><span class="toggle ${s.notify !== false ? 'on' : ''}"></span>${tr('Me prévenir quand l’IA a terminé')}</label></div></div>
-      <div class="set"><div><h4>${tr('Connexion IA')}</h4><p>${tr('Le fournisseur, le modèle et les options avancées de lancement se règlent dans {link}.', { link: `<a href="#" id="st-goconn">${tr('Connexions IA')}</a>` })}</p></div><div></div></div>
       <div class="set"><div><h4>${tr('Terminal système')}</h4><p>${tr('Pour les onglets « Terminal ».')}</p></div><div><input class="inp" id="st-shell" value="${esc(s.shell_cmd)}"></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('ORGANISATION')}</h3>
-      <div class="set"><div><h4>${tr('Tri automatique')}</h4><p>${tr('L’IA passe en revue tes espaces, projets, sous-projets, dossiers « À trier » et notes, te propose un rangement clair, puis l’applique une fois que tu as validé. Rien n’est supprimé ni déplacé sur le disque.')}</p></div><div><button class="btn pri" id="st-organize">${ico('spark')}${tr('Lancer le tri automatique')}</button></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('SAUVEGARDE')}</h3>
-      <div class="set"><div><h4>${tr('Tout sauvegarder')}</h4><p>${tr('Une archive .zip avec tes projets, leurs notes Obsidian, les conversations IA, les tâches et l’organisation. À garder sur un disque externe ou un cloud.')}</p></div><div><button class="btn pri" id="st-backup">${ico('download')}${tr('Exporter en .zip…')}</button></div></div>
-      <div class="set"><div><h4>${tr('Restaurer')}</h4><p>${tr('Après une panne, ou pour retrouver tout ton travail sur un autre ordinateur (Windows, Mac, Linux). Rien de ce qui existe déjà n’est écrasé.')}</p></div><div><button class="btn soft" id="st-restore">${ico('upload')}${tr('Importer une sauvegarde…')}</button></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('ARRIÈRE-PLAN')}</h3>
-      <div class="set"><div><h4>${tr('Rester actif')}</h4><p>${tr('Pour que les automatisations continuent : fermer la fenêtre réduit {app} dans la zone de notification (barre des tâches ou barre des menus). Clic droit sur son icône › Quitter complètement.', { app: esc(appName()) })}</p></div><div><label class="row2" id="st-keep"><span class="toggle ${s.keep_running !== false ? 'on' : ''}"></span>${tr('Garder actif quand je ferme la fenêtre')}</label></div></div>
-      <div class="set"><div><h4>${tr('Démarrage')}</h4><p>${tr('Lancé discrètement à l’ouverture de la session, prêt pour les automatisations.')}</p></div><div><label class="row2" id="st-auto"><span class="toggle" id="st-auto-t"></span>${tr('Lancer {app} au démarrage de l’ordinateur', { app: esc(appName()) })}</label></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('CONTEXTE ET ARCHIVES')}</h3>
-      <div class="set"><div><h4>${tr('Vault Obsidian')}</h4><p>${tr('Où vivent les fiches de contexte des projets.')}</p></div><div><div class="irow" style="margin-bottom:8px"><input class="inp" id="st-vault" value="${esc(s.vault_path)}"><button class="btn soft" id="st-vault-p">${tr('Parcourir…')}</button></div><input class="inp" id="st-sub" value="${esc(s.vault_projects_dir)}" placeholder="${tr('Sous-dossier des fiches')}"></div></div>
-      <div class="set"><div><h4>${tr('Dossier des archives')}</h4><p>${tr('Où sont rangés les projets archivés (.zip).')}</p></div><div class="irow"><input class="inp" id="st-arch" value="${esc(s.archive_dir)}"><button class="btn soft" id="st-arch-p">${tr('Parcourir…')}</button></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('APERÇU')}</h3>
+      <div class="set"><div><h4>${tr('Connexion IA')}</h4><p>${tr('Le fournisseur, le modèle et les options avancées de lancement se règlent dans {link}.', { link: `<a href="#" id="st-goconn">${tr('Connexions IA')}</a>` })}</p></div><div></div></div>
+      </div>
+      <div class="card set-card"><h3>${tr('APERÇU')}</h3>
       <div class="set"><div><h4>${tr('Appareil par défaut')}</h4><p>${tr('Pour l’aperçu des sites web.')}</p></div><div><div class="seg inline" id="st-dev">${Object.entries(DEVICES).map(([k, d]) => `<button data-d="${k}" class="${(s.default_device || 'pc') === k ? 'on' : ''}">${tr(d.label)}</button>`).join('')}</div></div></div>
       <div class="set"><div><h4>${tr('Serveur local')}</h4><p>${tr('Sert l’aperçu et les outils que l’IA utilise (affichage, tâches). Redémarrage requis.')}</p></div><div class="irow" style="max-width:220px"><input class="inp" type="number" id="st-port" value="${s.mcp_port}"><span class="badge ${S.port ? 'ok' : 'warn'}">${S.port ? tr('actif · {port}', { port: S.port }) : tr('inactif')}</span></div></div>
-    </div>
-    <div class="card set-card"><h3>${tr('RACCOURCIS CLAVIER')}</h3>
+      </div>
+    </section>
+    <section class="set-sec" data-sec="data">
+      <div class="card set-card"><h3>${tr('SAUVEGARDE')}</h3>
+      <div class="set"><div><h4>${tr('Tout sauvegarder')}</h4><p>${tr('Une archive .zip avec tes projets, leurs notes Obsidian, les conversations IA, les tâches et l’organisation. À garder sur un disque externe ou un cloud.')}</p></div><div><button class="btn pri" id="st-backup">${ico('download')}${tr('Exporter en .zip…')}</button></div></div>
+      <div class="set"><div><h4>${tr('Restaurer')}</h4><p>${tr('Après une panne, ou pour retrouver tout ton travail sur un autre ordinateur (Windows, Mac, Linux). Rien de ce qui existe déjà n’est écrasé.')}</p></div><div><button class="btn soft" id="st-restore">${ico('upload')}${tr('Importer une sauvegarde…')}</button></div></div>
+      </div>
+      <div class="card set-card"><h3>${tr('ORGANISATION')}</h3>
+      <div class="set"><div><h4>${tr('Tri automatique')}</h4><p>${tr('L’IA passe en revue tes espaces, projets, sous-projets, dossiers « À trier » et notes, te propose un rangement clair, puis l’applique une fois que tu as validé. Rien n’est supprimé ni déplacé sur le disque.')}</p></div><div><button class="btn pri" id="st-organize">${ico('spark')}${tr('Lancer le tri automatique')}</button></div></div>
+      </div>
+      <div class="card set-card"><h3>${tr('OBSIDIAN ET ARCHIVES')}</h3>
+      <div class="set"><div><h4>${tr('Vault Obsidian')}</h4><p>${tr('Où vivent les fiches de contexte des projets.')}</p></div><div><div class="irow" style="margin-bottom:8px"><input class="inp" id="st-vault" value="${esc(s.vault_path)}"><button class="btn soft" id="st-vault-p">${tr('Parcourir…')}</button></div><input class="inp" id="st-sub" value="${esc(s.vault_projects_dir)}" placeholder="${tr('Sous-dossier des fiches')}"></div></div>
+      <div class="set"><div><h4>${tr('Dossier des archives')}</h4><p>${tr('Où sont rangés les projets archivés (.zip).')}</p></div><div class="irow"><input class="inp" id="st-arch" value="${esc(s.archive_dir)}"><button class="btn soft" id="st-arch-p">${tr('Parcourir…')}</button></div></div>
+      <div class="set"><div><h4>${tr('Dossier des données')}</h4><p class="mono" style="word-break:break-all">${esc(S.dataDir)}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-data">${ico('folder')}${tr('Ouvrir le dossier des données')}</button><button class="btn soft" id="st-disc">${ico('inbox')}${tr('Dossiers à trier')}</button></div></div>
+      </div>
+    </section>
+    <section class="set-sec" data-sec="keys">
+      <div class="card set-card"><h3>${tr('RACCOURCIS CLAVIER')}</h3>
       <div class="set" style="grid-template-columns:1fr 1fr;gap:4px 24px">${keys.map(([k, t]) => `<div class="kv" style="border:0;padding:6px 0">${esc(tr(t))}<span class="s"><kbd>${esc(tr(k))}</kbd></span></div>`).join('')}</div>
-    </div>
-    <div class="card set-card"><h3>${tr('À PROPOS')}</h3>
-      <div class="set"><div><h4>${esc(appName())} ${esc(S.version)}</h4><p>${tr('Données : {path}', { path: esc(S.dataDir) })}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-upd">${ico('reload')}${tr('Vérifier les mises à jour')}</button><button class="btn soft" id="st-data">${ico('folder')}${tr('Ouvrir le dossier des données')}</button><button class="btn soft" id="st-disc">${ico('inbox')}${tr('Dossiers à trier')}</button></div></div>
-    </div></div>`;
+      </div>
+    </section>
+    <section class="set-sec" data-sec="about">
+      <div class="card set-card about-card">
+        <div class="about-head"><div class="mark brand-mark"></div><div class="grow"><h4>${esc(appName())} <span class="ver">${esc(S.version)}</span></h4><p id="upd-status" class="dim">${updateStatusText()}</p></div>
+          <div class="about-act">${UPDATE.last ? `<button class="btn pri" id="st-upd-go">${ico('download')}${tr('Installer la version {v}', { v: esc(UPDATE.last.version) })}</button>` : ''}<button class="btn ${UPDATE.last ? 'soft' : 'pri'}" id="st-upd">${ico('reload')}${tr('Vérifier les mises à jour')}</button></div></div>
+        <div class="set"><div><h4>${tr('Mises à jour')}</h4><p>${tr('{app} vérifie au démarrage puis toutes les 4 heures. Les mises à jour sont signées : seule une version authentique peut s’installer.', { app: esc(appName()) })}</p></div><div></div></div>
+        <div class="set"><div><h4>${tr('Code source et licence')}</h4><p>${tr('Logiciel libre sous licence GPL-3.0. Aucune télémétrie.')}</p></div><div><button class="btn soft" id="st-src">${ico('code')}GitHub</button></div></div>
+      </div>
+    </section>
+    </div></div></div>`;
   hydrate(page);
+  showSetSec(setTab());
+  $$('.set-nav button', page).forEach((b) => (b.onclick = () => { LS.set('setTab', b.dataset.sec); showSetSec(b.dataset.sec); }));
+  $('#st-src').onclick = () => invoke('open_path', { target: 'https://github.com/marqcom/Balise', reveal: false }).catch(() => {});
+  $('#st-upd-go') && ($('#st-upd-go').onclick = () => showUpdate(UPDATE.last, true));
   $$('.th', page).forEach((b) => (b.onclick = () => setTheme(b.dataset.t)));
   $('#st-side').onclick = (e) => { e.preventDefault(); toggleSide(); renderSettings(); };
   $('#st-insp').onclick = (e) => { e.preventDefault(); toggleInsp(); renderSettings(); };
