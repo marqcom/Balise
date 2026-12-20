@@ -80,6 +80,7 @@ Download the file for your system from the **[latest release](https://github.com
 |---|---|---|
 | **Windows 10/11** | one command, nothing to download | **Recommended**: in PowerShell, `irm https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-windows.ps1 \| iex` — installs the latest version with no SmartScreen warning, no admin rights needed. Alternative: `Balise_x.y.z_x64-setup.exe`; Balise is not code-signed yet, so SmartScreen shows *Unknown publisher*: click **More info › Run anyway**. |
 | **macOS 11+** (Intel & Apple Silicon) | one command, nothing to download | **Recommended**: in Terminal, `curl -fsSL https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-macos.sh \| bash` — installs the latest version with no security warning. Alternative: `Balise_x.y.z_universal.dmg`, drag **Balise** to **Applications**; on first launch macOS blocks it (the app is not notarized by Apple): click **Done**, then **System Settings › Privacy & Security › Open Anyway**. |
+| **Linux** (any distribution, x86_64) | one command, nothing to download | **Recommended**: `curl -fsSL https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-linux.sh \| sh` — installs the self-updating AppImage for your user (no `sudo`), adds a `balise` command and an app-menu entry, and works even without FUSE 2. |
 | **Linux** (Ubuntu, Debian, Mint…) | `Balise_x.y.z_amd64.deb` | `sudo apt install ./Balise_x.y.z_amd64.deb` |
 | **Linux** (Fedora, openSUSE…) | `Balise-x.y.z-1.x86_64.rpm` | `sudo dnf install ./Balise-x.y.z-1.x86_64.rpm` |
 | **Linux** (any distribution) | `Balise_x.y.z_amd64.AppImage` | `chmod +x Balise_*.AppImage && ./Balise_*.AppImage` |
@@ -183,7 +184,8 @@ Claude and Claude Code are products of Anthropic. Balise is an independent proje
      Autre possibilité : `…_x64-setup.exe`. Balise n'est pas encore signé, donc SmartScreen affiche « Éditeur inconnu » : clique sur **Informations complémentaires › Exécuter quand même**.
    - **macOS** (recommandé) : dans le Terminal, `curl -fsSL https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-macos.sh | bash`. Balise s'installe et s'ouvre, sans avertissement de sécurité.
      Autre possibilité : `…_universal.dmg`, glisse Balise dans Applications. Au premier lancement, macOS le bloque (l'app n'est pas notariée par Apple) : clique sur **Terminé**, puis **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
-   - **Linux** : `.deb` (Ubuntu, Debian), `.rpm` (Fedora) ou `.AppImage` (toutes les distributions).
+   - **Linux** (recommandé) : `curl -fsSL https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-linux.sh | sh`. Installe la version AppImage, qui se met à jour toute seule, sans `sudo`, avec un lanceur dans le menu des applications.
+     Autres possibilités : `.deb` (Ubuntu, Debian), `.rpm` (Fedora) ou `.AppImage` (toutes les distributions). Avec `.deb` et `.rpm`, les mises à jour se téléchargent à la main.
 
 Au premier lancement, Balise retrouve tes projets Claude Code existants et propose de les importer.
 

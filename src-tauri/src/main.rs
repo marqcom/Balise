@@ -1025,7 +1025,12 @@ fn autostart_set(on: bool) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>app.balise.desktop</string>\n<key>ProgramArguments</key><array><string>{}</string><string>--hidden</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n", xml(&exe.to_string_lossy()));
         #[cfg(not(target_os = "macos"))]
-        let body = { let _ = xml; format!("[Desktop Entry]\nType=Application\nName=Balise\nExec=\"{}\" --hidden\nX-GNOME-Autostart-enabled=true\nNoDisplay=false\n", exe.to_string_lossy().replace('"', "\\\"")) };
+        let body = {
+            let _ = xml;
+            // AppImage lancée sans FUSE 2 (mode extraction) : le démarrage automatique doit garder ce mode.
+            let env = if std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some() { "env APPIMAGE_EXTRACT_AND_RUN=1 " } else { "" };
+            format!("[Desktop Entry]\nType=Application\nName=Balise\nExec={env}\"{}\" --hidden\nX-GNOME-Autostart-enabled=true\nNoDisplay=false\n", exe.to_string_lossy().replace('"', "\\\""))
+        };
         return std::fs::write(&f, body).map_err(e2s);
     }
 }

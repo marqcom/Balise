@@ -1,4 +1,4 @@
-# Vérifie, sur de vrais Mac (Apple Silicon et Intel) et un vrai Windows de GitHub, que les commandes d'installation
+# Vérifie, sur de vrais Mac (Apple Silicon et Intel), Windows et Linux (Ubuntu 22.04 et 24.04) de GitHub, que les commandes d'installation
 # fonctionnent et que Balise démarre bien (pas bloqué par Gatekeeper ni SmartScreen).
 # - À chaque publication de version : teste la dernière version publiée.
 # - À la main (Actions › Install test › Run workflow) : teste une version encore en brouillon.
@@ -83,3 +83,36 @@ jobs:
           if (-not (Get-Process -Name balise -ErrorAction SilentlyContinue)) { Write-Error 'Balise ne tourne pas'; exit 1 }
           'Balise tourne'
           Stop-Process -Name balise -Force
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04]   # sans et avec FUSE 2
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Download draft AppImage
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" -p '*_amd64.AppImage' -D "$RUNNER_TEMP"
+          echo "BALISE_ARCHIVE=$(ls "$RUNNER_TEMP"/*_amd64.AppImage | head -1)" >> "$GITHUB_ENV"
+      - name: Install with the one-line command
+        env:
+          BALISE_NO_OPEN: '1'
+        run: sh scripts/install-linux.sh
+      - name: Launch Balise for 20 seconds
+        run: |
+          cat ~/.local/bin/balise
+          xvfb-run -a ~/.local/bin/balise > balise.log 2>&1 &
+          sleep 20
+          if ! pgrep -x balise; then
+            echo "Balise ne tourne pas"; cat balise.log; exit 1
+          fi
+          echo "Balise tourne"
+          pkill -x balise || true
