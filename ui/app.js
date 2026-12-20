@@ -1303,7 +1303,7 @@ function renderSettings() {
       <div class="set" style="grid-template-columns:1fr 1fr;gap:4px 24px">${keys.map(([k, t]) => `<div class="kv" style="border:0;padding:6px 0">${esc(tr(t))}<span class="s"><kbd>${esc(tr(k))}</kbd></span></div>`).join('')}</div>
     </div>
     <div class="card set-card"><h3>${tr('À PROPOS')}</h3>
-      <div class="set"><div><h4>${esc(appName())} ${esc(S.version)}</h4><p>${tr('Données : {path}', { path: esc(S.dataDir) })}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-data">${ico('folder')}${tr('Ouvrir le dossier des données')}</button><button class="btn soft" id="st-disc">${ico('inbox')}${tr('Dossiers à trier')}</button></div></div>
+      <div class="set"><div><h4>${esc(appName())} ${esc(S.version)}</h4><p>${tr('Données : {path}', { path: esc(S.dataDir) })}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn soft" id="st-upd">${ico('reload')}${tr('Vérifier les mises à jour')}</button><button class="btn soft" id="st-data">${ico('folder')}${tr('Ouvrir le dossier des données')}</button><button class="btn soft" id="st-disc">${ico('inbox')}${tr('Dossiers à trier')}</button></div></div>
     </div></div>`;
   hydrate(page);
   $$('.th', page).forEach((b) => (b.onclick = () => setTheme(b.dataset.t)));
@@ -1334,6 +1334,7 @@ function renderSettings() {
   $('#st-backup').onclick = openBackup;
   $('#st-restore').onclick = () => openRestore();
   $('#st-keep').onclick = (e) => { e.preventDefault(); s.keep_running = s.keep_running === false; saveSettingsSoon(); renderSettings(); };
+  $('#st-upd') && ($('#st-upd').onclick = () => checkUpdate(true));
   invoke('autostart_get').then((on) => { const t = $('#st-auto-t'); if (t) t.classList.toggle('on', on); });
   $('#st-auto').onclick = async (e) => { e.preventDefault(); const on = !$('#st-auto-t').classList.contains('on'); await call('autostart_set', { on }); $('#st-auto-t').classList.toggle('on', on); toast(on ? tr('Lancé au démarrage de l’ordinateur') : tr('Plus lancé au démarrage'), 'ok'); };
 }

@@ -1,0 +1,17 @@
+Object.assign(I18N.dict.en, {
+  'Impossible de vérifier les mises à jour (connexion ?).': 'Could not check for updates (connection?).',
+  '{app} est à jour ({v}).': '{app} is up to date ({v}).',
+  'Mise à jour disponible': 'Update available',
+  '{app} {v} est disponible (tu as la version {cur}). Elle est nécessaire pour continuer à utiliser {app}.': '{app} {v} is available (you have version {cur}). It is required to keep using {app}.',
+  'Nouveautés': 'What’s new',
+  'Mettre à jour maintenant': 'Update now',
+  'Télécharger la nouvelle version': 'Download the new version',
+  'Installe le nouveau paquet, puis relance {app}.': 'Install the new package, then restart {app}.',
+  'Téléchargement…': 'Downloading…',
+  'Téléchargement… {pct}': 'Downloading… {pct}',
+  'Installation…': 'Installing…',
+  'Redémarrage…': 'Restarting…',
+  'La mise à jour a échoué : {err}': 'The update failed: {err}',
+  'Réessayer': 'Try again',
+  'Vérifier les mises à jour': 'Check for updates',
+});

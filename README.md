@@ -86,6 +86,8 @@ Download the file for your system from the **[latest release](https://github.com
 
 That's it. On first launch Balise finds your existing Claude Code projects and offers to import them.
 
+> **Updates are automatic.** Balise checks for a new version at startup and every few hours, then downloads, verifies (signed updates) and installs it in one click. On Linux, the AppImage updates itself; `.deb` / `.rpm` users are pointed to the new package.
+
 > **Language**: Balise starts in French if your system is in French, and in English otherwise. Change it anytime in **Settings › Appearance › Language**; the AI then answers in that language too.
 
 ## Features
@@ -148,6 +150,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 Development: `npm ci && node scripts/vendor.mjs && npx tauri dev`. Tests: `cd src-tauri && cargo test`.
 Installers for all systems are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/build.yml`).
 
+**Releasing a new version**: bump `version` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, push a `vX.Y.Z` tag, then publish the draft release. Every installed Balise picks it up through `latest.json`. Updates are signed: the private key lives in the repository secrets (`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), the public key in `tauri.conf.json`.
+
 ### How it works
 
 - **Stack**: [Tauri 2](https://tauri.app) with a Rust backend (`src-tauri/src`) and a plain HTML/CSS/JS frontend without a bundler (`ui/`). Third-party libraries (xterm.js, marked, DOMPurify, Mermaid) are copied by `scripts/vendor.mjs`.
@@ -180,6 +184,8 @@ Claude and Claude Code are products of Anthropic. Balise is an independent proje
    - **Linux** : `.deb` (Ubuntu, Debian), `.rpm` (Fedora) ou `.AppImage` (toutes les distributions).
 
 Au premier lancement, Balise retrouve tes projets Claude Code existants et propose de les importer.
+
+**Mises à jour automatiques** : Balise vérifie au démarrage s'il existe une nouvelle version, puis la télécharge, vérifie sa signature et l'installe en un clic.
 
 **Langue** : Balise démarre en français si ton système est en français, sinon en anglais. Tu peux la changer dans **Réglages › Apparence › Langue** ; l'IA répond alors aussi dans cette langue.
 

@@ -9,6 +9,7 @@ mod i18n_macros {
     }
 }
 mod archive;
+mod updater;
 mod automations;
 mod backup;
 mod organize;
@@ -1032,6 +1033,16 @@ fn autostart_set(on: bool) -> Result<(), String> {
 /// Vrai si l'icône de la zone de notification existe (absente sur certains bureaux Linux, GNOME sans extension).
 static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+// ---------- Mises à jour ----------
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Value, String> {
+    updater::check(&app).await
+}
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<(), String> {
+    updater::install(app).await
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -1068,6 +1079,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let store = store::Store::load();
             // Langue connue avant que l'interface ne s'affiche (démarrage discret, automatisations).
@@ -1134,7 +1146,7 @@ fn main() {
             subagent_delete, claude_account, claude_logout, open_console, set_icon, save_logo,
             space_save, space_delete, space_order, tasks_list, task_save, task_delete, task_move, inbox_list, inbox_ignore,
             automations_list, automation_save, automation_delete, automation_run, automation_runs, automation_draft,
-            backup_export, backup_inspect, backup_restore, backup_default_name, autostart_get, autostart_set, set_ui_lang
+            backup_export, backup_inspect, backup_restore, backup_default_name, autostart_get, autostart_set, set_ui_lang, update_check, update_install
         ])
         .build(tauri::generate_context!())
         .expect("Erreur au démarrage de Balise");

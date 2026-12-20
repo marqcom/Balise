@@ -1155,3 +1155,14 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .os-mac .wc { display: none; }
 .os-mac .side { padding-top: 34px; }
 .os-mac .side .logo { height: 50px; padding-bottom: 12px; }
+
+/* ---------- mise à jour obligatoire ---------- */
+.upd-veil { z-index: 200; align-items: center; padding-top: 20px; }
+.upd .mbody { text-align: center; padding-top: 28px; }
+.upd h3 { margin: 12px 0 6px; font-size: 19px; }
+.upd p { margin: 0 auto 10px; max-width: 360px; line-height: 1.5; }
+.upd details { text-align: left; margin: 12px 0; }
+.upd-ico { width: 54px; height: 54px; margin: 0 auto; border-radius: 16px; display: grid; place-items: center; background: var(--grad); color: #fff; }
+.upd-ico svg { width: 26px; height: 26px; }
+.upd-bar { height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; margin: 14px 0 8px; }
+.upd-bar i { display: block; height: 100%; width: 0; background: var(--orange); transition: width .2s; }
