@@ -54,6 +54,7 @@ pub async fn install(app: AppHandle) -> Result<(), String> {
     // Les sessions en cours sont arrêtées proprement avant le redémarrage.
     if let Some(st) = tauri::Manager::try_state::<std::sync::Arc<crate::AppState>>(&app) {
         st.ptys.kill_all();
+        st.chats.kill_all();
     }
     app.restart();
 }

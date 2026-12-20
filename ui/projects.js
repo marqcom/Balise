@@ -423,66 +423,108 @@ function renderHome() {
   ({ overview: renderOverview, tasks: renderBoard, plan: renderPlan, convs: renderConvs }[seg] || renderOverview)(p, body);
 }
 
-/* ---------- vue d'ensemble ---------- */
+/* ---------- vue d'ensemble : une page de lecture (infos en tête, notes en grand) ---------- */
+// [[cible|libellé]] façon Obsidian → étiquette cliquable (hors blocs de code)
+function wikiChips(md) {
+  return md.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => i % 2 ? part : part.replace(/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g, (_, target, label) => {
+    const t = target.trim(); const shown = (label || t.split('/').pop().replace(/#.*/, '')).trim();
+    return `<span class="wl" data-wl="${esc(t)}" title="${esc(t)}">${esc(shown)}</span>`;
+  })).join('');
+}
+// Obsidian résout les liens depuis la racine du coffre : on remonte depuis le dossier des notes
+async function openWikiLink(notePath, target) {
+  const rel = target.replace(/#.*/, '').replace(/\//g, SEP);
+  const file = /\.[a-z0-9]{1,5}$/i.test(rel) ? rel : rel + '.md';
+  let dir = notePath.replace(/[\\/][^\\/]*$/, '');
+  for (let i = 0; i < 8 && dir; i++) {
+    const cand = dir + SEP + file;
+    if (await invoke('read_text', { path: cand }).then(() => true, () => false)) { toggleInsp(false); return previewFile(cand); }
+    const up = dir.replace(/[\\/][^\\/]*$/, ''); if (up === dir) break; dir = up;
+  }
+  toast(tr('Note liée introuvable : {name}', { name: target }), 'info');
+}
 function renderOverview(p, body) {
   const d = S.home[p.id]; const g = S.git[p.id];
   const ts = tasksOf([p.id]).filter((t) => !t.milestone);
   const cnt = (s) => ts.filter((t) => t.status === s).length;
   const next = ts.filter((t) => t.status !== 'done').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.order - b.order).slice(0, 4);
   const kids = kidsOf(p.id);
+  const par = p.parent_id && proj(p.parent_id);
   const sessions = d?.sessions || [];
-  let notePreview = '';
-  if (d?.note) notePreview = mdSafe(d.note.replace(/^---[\s\S]*?---\s*/, '').slice(0, 2500));
-  body.innerHTML = `<div class="ov">
-    <div class="ovl">
-      ${p.description ? `<p class="pdesc">${esc(p.description)}</p>` : ''}
-      <div class="box"><h3>${tr('Avancement')}<span class="grow"></span><button class="btn xs soft" id="ov-tasks">${tr('Voir le tableau')}</button></h3>
+  const openTasks = ts.filter((t) => t.status !== 'done').length;
+  const note = d?.note != null ? wikiChips(d.note.replace(/^---[\s\S]*?---\s*/, '')) : null;
+  const machines = p.machines || [];
+  const activity = [sessions[0] ? tr('actif {ago}', { ago: esc(ago(sessions[0].modified)) }) : '', sessions.length ? trn(sessions.length, '{n} conversation', '{n} conversations') : '', openTasks ? trn(openTasks, '{n} tâche ouverte', '{n} tâches ouvertes') : ''].filter(Boolean).join(' · ') || tr('Pas encore d’activité');
+  const subCard = (k) => {
+    const pr = progressOf(k); const doing = tasksOf(famIds(k)).filter((t) => t.status === 'doing').length;
+    return `<button class="ova-sub" data-id="${esc(k.id)}" style="--pc:${esc(k.color || 'var(--orange)')}">
+      <span class="top">${projIcon(k, 36)}<span class="tx"><b>${esc(k.name)}</b><small>${k.description ? esc(k.description) : pr.total ? trn(pr.total, '{n} tâche', '{n} tâches') : tr('Pas de tâches')}</small></span>${svg('chev')}</span>
+      <span class="prog"><span class="bar"><i style="width:${pr.pct}%"></i></span><span class="pct">${pr.total ? `${pr.done}/${pr.total}` : '—'}</span>${doing ? `<span class="doing">${trn(doing, '{n} en cours', '{n} en cours')}</span>` : ''}</span>
+    </button>`;
+  };
+  body.innerHTML = `<div class="ova">
+    ${p.description ? `<p class="ova-desc">${esc(p.description)}</p>` : ''}
+    <div class="ova-props">
+      <span class="k">${svg('folder')}${tr('Dossier')}</span>
+      <span class="v"><button class="ova-path" id="ov-open" data-tip="${tr('Ouvrir le dossier')}" title="${esc(p.path)}"><span>${esc(p.path)}</span>${svg('ext')}</button></span>
+      ${g?.is_repo ? `<span class="k">${svg('git')}${tr('Git')}</span>
+      <span class="v"><b>${esc(g.branch || tr('détaché'))}</b>${g.changes.length ? `<button class="pill warn" id="ov-gtoggle">${trn(g.changes.length, '{n} modification', '{n} modifications')}${svg('chev')}</button>` : `<span class="pill ok">${tr('à jour')}</span>`}${g.ahead_behind ? `<span class="dim">${esc(g.ahead_behind)}</span>` : ''}</span>
+      ${g.changes.length ? `<span class="v gfiles" id="ov-gfiles" hidden>${g.changes.slice(0, 12).map(([st, f]) => `<button class="gfile" data-f="${esc(f)}"><span class="gs ${esc(st.trim() === '??' ? 'N' : st.trim()[0])}">${esc(st.trim() === '??' ? 'N' : st.trim())}</span><span>${esc(f)}</span></button>`).join('')}</span>` : ''}` : ''}
+      <span class="k">${svg('server')}${tr('Machines')}</span>
+      <span class="v">${machines.map((m) => `<button class="mchip" data-m="${esc(m)}">${svg('server')}${esc(m)}<span class="st ${machineDot({ name: m })}"></span></button>`).join('')}<button class="mchip add" id="ov-mach">${svg('plus')}${machines.length ? tr('Modifier') : tr('Lier une machine')}</button></span>
+      ${par ? `<span class="k">${svg('board')}${tr('Fait partie de')}</span><span class="v"><button class="mchip" id="ov-parent">${projIcon(par, 20)}${esc(par.name)}</button></span>` : ''}
+      <span class="k">${svg('clock')}${tr('Activité')}</span><span class="v dim">${activity}</span>
+    </div>
+
+    ${!p.parent_id ? `<section class="ova-sec">
+      <h3>${tr('Sous-projets')}${kids.length ? `<span class="cnt">${kids.length}</span>` : ''}</h3>
+      <div class="ova-subs">${kids.map(subCard).join('')}<button class="ova-sub add" id="ov-sub">${svg('plus')}<span>${kids.length ? tr('Nouveau sous-projet') : tr('Découpe un grand projet en parties (ex. « Visuels », « Vidéo », « Publicité »)')}</span></button></div>
+    </section>` : ''}
+
+    <section class="ova-notes">
+      <div class="ova-nh"><span class="lbl">${svg('book')}${tr('Notes du projet')}${p.note_path ? `<em>${esc(baseName(p.note_path))}</em>` : ''}</span><span class="grow"></span>
+        ${p.note_path ? `<button class="btn xs soft" id="ov-note-edit">${ico('edit')}${tr('Modifier')}</button><button class="sq ghost" id="ov-note-more" data-tip="${tr('Plus')}">${svg('more')}</button>` : ''}</div>
+      ${p.note_path ? (note != null ? `<div class="ova-md md">${note.trim() ? mdSafe(note) : `<p class="dim">${tr('Notes vides.')}</p>`}</div>` : d ? `<p class="dim">${tr('Fichier de notes introuvable.')}</p>` : '<div class="loading"><span class="spin"></span></div>')
+        : `<div class="ova-nonote"><p>${tr('Objectif, décisions, état, prochaines étapes. L’IA les lit seulement si elle en a besoin : tu gardes le contexte sans le répéter à chaque session.')}</p>
+           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm soft" id="ov-note-create">${ico('plus')}${tr('Créer les notes')}</button><button class="btn sm ghost" id="ov-note-link">${tr('Lier un fichier…')}</button></div></div>`}
+    </section>
+
+    <div class="ova-below">
+      <section class="ova-sec"><h3>${tr('Conversations récentes')}${sessions.length ? `<span class="cnt">${sessions.length}</span>` : ''}<span class="grow"></span>${sessions.length ? `<button class="btn xs soft" id="ov-convs">${tr('Tout voir')}</button>` : ''}</h3>
+        ${d ? sessions.length ? sessions.slice(0, 4).map((s) => `<button class="cv" data-s="${esc(s.id)}"><span class="tx"><b>${esc(s.title)}</b><small>${esc(ago(s.modified))} · ${trn(s.messages, '{n} message', '{n} messages')}</small></span><span class="btn xs soft">${tr('Reprendre')}</span></button>`).join('') : `<p class="dim">${tr('Aucune conversation pour l’instant.')}</p>` : '<div class="loading"><span class="spin"></span></div>'}
+      </section>
+      <section class="ova-sec"><h3>${tr('Avancement')}<span class="grow"></span><button class="btn xs soft" id="ov-tasks">${tr('Voir le tableau')}</button></h3>
         ${ts.length ? `<div class="stack-bar">${['done', 'review', 'doing', 'todo'].map((s) => cnt(s) ? `<i class="s-${s}" style="flex:${cnt(s)}"></i>` : '').join('')}</div>
-          <div class="legend">${[['todo', 'À faire'], ['doing', 'En cours'], ['review', 'À valider'], ['done', 'Terminé']].map(([s, l]) => `<span><i class="s-${s}"></i>${tr(l)} <b>${cnt(s)}</b></span>`).join('')}</div>` : `<p class="dim" style="margin:0;font-size:13px">${tr('Aucune tâche pour l’instant. Découpe le projet en tâches : tu pourras en confier à l’IA en un clic.')}</p>`}
+          <div class="legend">${[['todo', 'À faire'], ['doing', 'En cours'], ['review', 'À valider'], ['done', 'Terminé']].map(([s, l]) => `<span><i class="s-${s}"></i>${tr(l)} <b>${cnt(s)}</b></span>`).join('')}</div>` : `<p class="dim">${tr('Aucune tâche pour l’instant. Découpe le projet en tâches : tu pourras en confier à l’IA en un clic.')}</p>`}
         ${next.length ? `<div class="nexts">${next.map((t) => `<button class="nx" data-t="${esc(t.id)}"><span class="sdot s-${t.status}"></span><span class="tx">${esc(t.title)}</span>${t.assignee === 'ai' ? `<span class="who ia">${tr('IA')}</span>` : ''}${t.due ? `<span class="due ${dueClass(t.due)}">${esc(dueLabel(t.due))}</span>` : ''}</button>`).join('')}</div>` : ''}
         <button class="addc" id="ov-add">${svg('plus')}${tr('Ajouter une tâche')}</button>
-      </div>
-      ${!p.parent_id ? `<div class="box"><h3>${tr('Sous-projets')}<span class="grow"></span><button class="btn xs soft" id="ov-sub">${ico('plus')}${tr('Ajouter')}</button></h3>
-        ${kids.length ? `<div class="subs">${kids.map((k) => { const pr = progressOf(k); return `<button class="sub" data-id="${esc(k.id)}">${projIcon(k, 28)}<span class="tx"><b>${esc(k.name)}</b><small>${pr.total ? trn(pr.total, '{done} / {n} tâche', '{done} / {n} tâches', { done: pr.done }) : k.description ? esc(k.description) : tr('Pas de tâches')}</small></span>${pr.total ? `<span class="ring">${ring(pr.pct, 26, 4)}</span>` : ''}</button>`; }).join('')}</div>`
-          : `<p class="dim" style="margin:0;font-size:13px">${tr('Découpe un grand projet en parties (ex. « Visuels », « Vidéo », « Publicité »). Tu peux aussi glisser un projet sur celui-ci dans la barre latérale.')}</p>`}</div>` : ''}
-      <div class="box"><h3>${tr('Conversations récentes')}<span class="grow"></span>${sessions.length ? `<button class="btn xs soft" id="ov-convs">${tr('Tout voir ({n})', { n: sessions.length })}</button>` : ''}</h3>
-        ${d ? sessions.length ? sessions.slice(0, 4).map((s) => `<button class="cv" data-s="${esc(s.id)}"><span class="tx"><b>${esc(s.title)}</b><small>${esc(ago(s.modified))} · ${trn(s.messages, '{n} message', '{n} messages')}</small></span><span class="btn xs soft">${tr('Reprendre')}</span></button>`).join('') : `<p class="dim" style="margin:0;font-size:13px">${tr('Aucune conversation pour l’instant.')}</p>` : '<div class="loading"><span class="spin"></span></div>'}</div>
+      </section>
     </div>
-    <div class="ovr">
-      <div class="box"><h3>${svg('book')}${tr('Notes du projet')}<span class="grow"></span>${p.note_path ? `<button class="sq ghost" id="ov-note-edit" data-tip="${tr('Modifier')}">${svg('edit')}</button><button class="sq ghost" id="ov-note-more" data-tip="${tr('Plus')}">${svg('more')}</button>` : ''}</h3>
-        ${p.note_path ? (d?.note != null ? `<div class="notepv md">${notePreview || `<span class="dim">${tr('Notes vides.')}</span>`}</div>` : d ? `<div class="dim">${tr('Fichier de notes introuvable.')}</div>` : '')
-          : `<p class="dim" style="margin:0 0 12px;font-size:13px">${tr('Objectif, décisions, état, prochaines étapes. L’IA les lit seulement si elle en a besoin : tu gardes le contexte sans le répéter à chaque session.')}</p>
-             <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm soft" id="ov-note-create">${ico('plus')}${tr('Créer les notes')}</button><button class="btn sm ghost" id="ov-note-link">${tr('Lier un fichier…')}</button></div>`}
-      </div>
-      <div class="box"><h3>${svg('folder')}${tr('Dossier')}<span class="grow"></span><button class="sq ghost" id="ov-open" data-tip="${tr('Ouvrir le dossier')}">${svg('ext')}</button></h3>
-        <div class="kv mono" title="${esc(p.path)}">${esc(p.path)}</div>
-        ${g?.is_repo ? `<div class="gitline">${svg('git')}<b>${esc(g.branch || tr('détaché'))}</b>${g.changes.length ? `<span class="pill warn">${trn(g.changes.length, '{n} modification', '{n} modifications')}</span>` : `<span class="pill ok">${tr('à jour')}</span>`}${g.ahead_behind ? `<span class="dim">${esc(g.ahead_behind)}</span>` : ''}</div>
-          ${g.changes.length ? `<div class="gfiles">${g.changes.slice(0, 8).map(([st, f]) => `<button class="gfile" data-f="${esc(f)}"><span class="gs ${esc(st.trim() === '??' ? 'N' : st.trim()[0])}">${esc(st.trim() === '??' ? 'N' : st.trim())}</span><span>${esc(f)}</span></button>`).join('')}</div>` : ''}` : ''}
-      </div>
-      <div class="box"><h3>${svg('server')}${tr('Machines liées')}<span class="grow"></span><button class="sq ghost" id="ov-mach" data-tip="${tr('Lier une machine')}">${svg('plus')}</button></h3>
-        ${(p.machines || []).length ? `<div class="chipsm">${p.machines.map((m) => `<button class="mchip" data-m="${esc(m)}">${svg('server')}${esc(m)}<span class="st ${machineDot({ name: m })}"></span></button>`).join('')}</div>` : `<p class="dim" style="margin:0;font-size:13px">${tr('Un serveur, un hébergement, un autre PC utilisé par ce projet : l’IA saura où travailler.')}</p>`}
-      </div>
-    </div></div>`;
+  </div>`;
   hydrate(body);
   $('#ov-tasks').onclick = () => { S.seg[p.id] = 'tasks'; LS.set('seg', S.seg); renderHome(); };
   $('#ov-add').onclick = () => openTaskEditor({ project_id: p.id, status: 'todo' });
   body.querySelectorAll('.nx').forEach((b) => (b.onclick = () => openTaskEditor(S.tasks.find((t) => t.id === b.dataset.t))));
   $('#ov-sub') && ($('#ov-sub').onclick = () => openNewProject({ parent_id: p.id, space_id: p.space_id, color: p.color }));
-  body.querySelectorAll('.sub').forEach((b) => (b.onclick = () => selectProject(b.dataset.id)));
+  body.querySelectorAll('.ova-sub[data-id]').forEach((b) => (b.onclick = () => selectProject(b.dataset.id)));
+  $('#ov-parent') && ($('#ov-parent').onclick = () => selectProject(par.id));
   $('#ov-convs') && ($('#ov-convs').onclick = () => { S.seg[p.id] = 'convs'; LS.set('seg', S.seg); renderHome(); });
   body.querySelectorAll('.cv').forEach((b) => (b.onclick = () => { const s = sessions.find((x) => x.id === b.dataset.s); openTab('resume', { resume: s.id, title: s.title }); }));
   $('#ov-open').onclick = () => call('open_path', { target: p.path });
+  $('#ov-gtoggle') && ($('#ov-gtoggle').onclick = (e) => { const l = $('#ov-gfiles'); l.hidden = !l.hidden; e.currentTarget.classList.toggle('open', !l.hidden); });
   body.querySelectorAll('.gfile').forEach((r) => (r.onclick = async () => {
     const file = r.dataset.f.replace(/^"|"$/g, '').split(' -> ').pop();
     const diff = await call('git_diff', { path: p.path, file });
     toggleInsp(false); showIPanel('preview');
     renderPreview({ kind: 'diff', title: 'Diff · ' + baseName(file), content: diff || tr('(nouveau fichier ou aucune différence)'), transient: true });
   }));
-  body.querySelectorAll('.mchip').forEach((b) => (b.onclick = () => openTab('ssh', { host: b.dataset.m })));
+  body.querySelectorAll('.wl').forEach((w) => w.prepend(el(svg('link')))); // le filtre Markdown retire les icônes
+  body.querySelectorAll('.wl').forEach((w) => (w.onclick = () => openWikiLink(p.note_path, w.dataset.wl)));
+  body.querySelectorAll('.mchip[data-m]').forEach((b) => (b.onclick = () => openTab('ssh', { host: b.dataset.m })));
   $('#ov-mach').onclick = (e) => {
     const hosts = machineList().filter((m) => !m.local);
     if (!hosts.length) return toast(tr('Aucune machine : ajoute un hôte dans Outils › SSH.'), 'info');
-    showMenu(e.currentTarget, hosts.map((m) => { const on = (p.machines || []).includes(m.name); return { icon: on ? 'check' : 'server', on, text: m.label, run: () => saveProject({ ...p, machines: on ? p.machines.filter((x) => x !== m.name) : [...(p.machines || []), m.name] }) }; }), { alignRight: true });
+    showMenu(e.currentTarget, hosts.map((m) => { const on = (p.machines || []).includes(m.name); return { icon: on ? 'check' : 'server', on, text: m.label, run: () => saveProject({ ...p, machines: on ? p.machines.filter((x) => x !== m.name) : [...(p.machines || []), m.name] }) }; }));
   };
   const createNote = async () => { const np = await call('create_note', { id: p.id }); Object.assign(p, np); loadHome(p); };
   $('#ov-note-create') && ($('#ov-note-create').onclick = createNote);

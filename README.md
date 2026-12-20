@@ -31,7 +31,8 @@ AI coding assistants such as **[Claude Code](https://docs.anthropic.com/en/docs/
 Balise wraps the **real, official CLI** in a friendly desktop app:
 
 - every folder you work on becomes a **project**, grouped in **spaces** (clients, personal, side projects…);
-- each project has its **sessions** (real terminal tabs), a **task board** the AI can read and update, a **timeline**, its **notes** and its **files**;
+- each project has a **page** with its notes, sub-projects, Git status and recent conversations, its **sessions**, a **task board** the AI can read and update, a **timeline**, its **notes** and its **files**;
+- sessions open in a **chat view**: readable answers with code highlighting and diagrams, allow or refuse each action, a recap of changed files with one-click **Undo** (the classic terminal is one setting away);
 - the AI can **show you things**: diagrams, mock-ups, web pages, images and documents appear in a **preview panel** next to the terminal;
 - **automations** run instructions on a schedule (daily report, monitoring, tidy-up…) while Balise stays in the tray;
 - one click **backs up everything** (projects, conversations, notes, organization) into a single `.zip` you can restore on any computer, any OS.
@@ -41,6 +42,10 @@ Balise does not replace the assistant and does not proxy your account: it launch
 ## Screenshots
 
 <table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/chat.png" alt="Chat view: the AI edits a file and draws a flowchart in the conversation" /><br/><sub><b>Chat view</b>: readable answers, diagrams, changed files you can undo.</sub></td>
+    <td width="50%"><img src="docs/screenshots/overview.png" alt="Project page with Git status, sub-project cards and the project notes" /><br/><sub><b>Project page</b>: notes, sub-projects, Git and activity at a glance.</sub></td>
+  </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/preview.png" alt="Project overview with an architecture diagram drawn by the AI in the preview panel" /><br/><sub><b>Preview panel</b>: the AI draws diagrams, mock-ups and pages next to your project.</sub></td>
     <td width="50%"><img src="docs/screenshots/tasks.png" alt="Kanban task board shared with the AI" /><br/><sub><b>Task board</b>: you and the AI share the same board.</sub></td>
@@ -96,6 +101,7 @@ That's it. On first launch Balise finds your existing Claude Code projects and o
 | Area | What it does |
 |---|---|
 | **Projects** | Spaces → projects → sub-projects, drag & drop, favorites, archive. Folders where an AI worked but that aren't organized yet show up in an *inbox* (create, attach or ignore). |
+| **Chat** | Sessions shown as a conversation: Markdown, code highlighting, Mermaid diagrams and images inline. Permission modes (ask, accept edits, plan), allow/refuse each action, answer the AI's questions, changed files with **Undo**, context gauge with *Summarize*, search with Ctrl/⌘+F. Switch to the terminal in **Settings › Terminal and preview**. |
 | **Terminal** | The official `claude` binary in a real terminal (ConPTY / PTY + xterm.js), multiple tabs, resume past sessions. Paste images directly (Ctrl/⌘+V). Shift+Enter = new line. |
 | **Preview** | The AI gets an MCP tool (`mcp__balise__show`): HTML, Mermaid, SVG, Markdown, images, files, URLs. History per project, device frames (desktop / tablet / phone), full screen. |
 | **Tasks & timeline** | Kanban board per project that the AI reads and updates (`tasks`, `task_update`, `task_add`), due dates, timeline view, "give to AI" in one click. |
@@ -171,7 +177,7 @@ Claude and Claude Code are products of Anthropic. Balise is an independent proje
 
 ## En français
 
-**Balise** est un poste de pilotage pour les assistants de code IA, Claude Code en tête. Tes dossiers deviennent des **projets** rangés en **espaces**. Chaque projet a ses sessions (de vrais terminaux), un **tableau de tâches** que l'IA lit et met à jour, un planning, ses notes et ses fichiers. L'IA peut **te montrer** des schémas, des maquettes, des pages web ou des documents dans un **panneau d'aperçu**. Des **automatisations** tournent selon un planning, et une **sauvegarde complète** en un seul `.zip` se restaure sur n'importe quel ordinateur.
+**Balise** est un poste de pilotage pour les assistants de code IA, Claude Code en tête. Tes dossiers deviennent des **projets** rangés en **espaces**. Chaque projet a sa **page** (notes, sous-projets, état Git, conversations récentes) et ses sessions, affichées en **vue chat** lisible (schémas, code coloré, fichiers modifiés annulables en un clic) ou en vrai terminal. Il a aussi un **tableau de tâches** que l'IA lit et met à jour, un planning, ses notes et ses fichiers. L'IA peut **te montrer** des schémas, des maquettes, des pages web ou des documents dans un **panneau d'aperçu**. Des **automatisations** tournent selon un planning, et une **sauvegarde complète** en un seul `.zip` se restaure sur n'importe quel ordinateur.
 
 ### Installation en 2 étapes
 

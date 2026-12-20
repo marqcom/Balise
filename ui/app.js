@@ -76,6 +76,9 @@ const ICONS = {
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>',
   palette: '<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3"/><circle cx="12" cy="7.5" r="1.3"/><circle cx="16" cy="10" r="1.3"/><path d="M12 21a2 2 0 0 1 0-4h1.5a2.5 2.5 0 0 0 0-5"/>',
   pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
+  send: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
+  stopsq: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   board: '<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/>',
   over: '<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/>',
   inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5 5h14l2 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/>',
@@ -151,7 +154,7 @@ const S = {
   projects: [], settings: {}, port: 0, dataDir: '', stats: {},
   activeId: LS.get('active', null), view: 'work',
   filter: '', showArchived: false, groupsClosed: new Set(LS.get('groupsClosed', [])),
-  tabs: [], activeTab: {}, pending: {},
+  tabs: [], activeTab: {}, pending: {}, chatPending: {},
   home: {}, git: {}, unread: {},
   ipanel: ['preview', 'files'].includes(LS.get('ipanel', 'preview')) ? LS.get('ipanel', 'preview') : 'preview',
   previews: [], pv: null, device: LS.get('device', null), rotated: false,
@@ -198,7 +201,7 @@ async function applyBrand() {
   logoUrl = S.settings.logo ? await invoke('read_data_url', { path: S.settings.logo }).catch(() => null) : null;
   $$('.brand-mark').forEach((m) => paintMark(m));
   paintMark($('#logo-mark'));
-  S.tabs.forEach((t) => { t.term.options.theme = termTheme(); });
+  S.tabs.forEach((t) => { if (t.term) t.term.options.theme = termTheme(); });
   updateWindowIcon();
 }
 function paintMark(m) {
@@ -469,7 +472,7 @@ function termTheme() {
 }
 function applyTermTheme() {
   $('#terms').classList.toggle('light', termLight());
-  S.tabs.forEach((t) => { t.term.options.theme = termTheme(); t.term.options.minimumContrastRatio = termLight() ? 4.5 : 1; });
+  S.tabs.forEach((t) => { if (!t.term) return; t.term.options.theme = termTheme(); t.term.options.minimumContrastRatio = termLight() ? 4.5 : 1; });
 }
 const projectTabs = () => S.tabs.filter((t) => t.projectId === S.activeId);
 function currentTab() { const t = S.activeTab[S.activeId]; return t && S.tabs.includes(t) ? t : null; }
@@ -551,6 +554,14 @@ async function openTab(kind, opts = {}) {
   if (p.status === 'archivé') return toast(tr('Ce projet est archivé : restaure-le d’abord.'), 'info');
   if (p.pseudo === 'machine' && kind !== 'shell' && kind !== 'ssh') { if (p.host === 'local') kind = 'shell'; else { kind = 'ssh'; opts = { ...opts, host: p.host }; } }
   if (S.view !== 'work') setView('work');
+  {
+    const agent = opts.agentId ? S.agents.find((a) => a.id === opts.agentId) : null;
+    const provider = providerOf(agent?.provider_id || opts.providerId);
+    if (useChat(kind, provider, opts)) {
+      const title = agent ? agent.name : opts.title ? opts.title.slice(0, 40) : { claude: provider?.name || tr('Session'), continue: tr('Reprise'), resume: tr('Reprise') }[kind];
+      return openChatTab(p, kind, opts, agent, provider, title);
+    }
+  }
   const pane = el('<div class="term-pane"><div class="term-host"></div><div class="tfoot"></div></div>');
   const host = pane.firstChild;
   $('#terms').append(pane);
@@ -635,14 +646,16 @@ function renderTermFoot(t) {
   const f = t.pane.querySelector('.tfoot'); if (!f) return;
   if (t.kind === 'shell' || t.kind === 'ssh') { f.innerHTML = `<span class="tf">${svg(t.kind === 'ssh' ? 'server' : 'term')}${esc(t.kind === 'ssh' ? t.title : S.settings.shell_cmd || (OS_NAME === 'Windows' ? 'PowerShell' : 'Terminal'))}</span><span class="grow"></span><span class="tf dim">${esc(ctxOf(t.projectId)?.path || '')}</span>`; return; }
   // Statut remonté par Claude Code, seulement s'il date de cette session (pas d'une session précédente du projet).
-  const raw = t.provider?.kind === 'cli' ? null : sessionStatus(t.projectId);
+  const raw = t.provider?.kind === 'cli' || t.isChat ? null : sessionStatus(t.projectId);
   const st = raw && new Date(raw.at).getTime() >= (t.started || 0) - 5000 ? raw : null;
-  const cw = st?.context_window?.used_percentage;
-  const model = st?.model?.display_name || t.agent?.model || t.provider?.model || '';
+  const cw = t.isChat ? t.chat?.ctx : st?.context_window?.used_percentage;
+  const model = (t.isChat && t.chat?.model) || st?.model?.display_name || t.agent?.model || t.provider?.model || '';
+  const cost = t.isChat && t.chat?.apiKey && t.chat.cost ? `<span class="tf" data-tip="${tr('Coût de la conversation (clé API)')}">${svg('gauge')}${esc(t.chat.cost.toLocaleString(I18N.locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }))}</span>` : '';
   f.innerHTML = `<span class="tf conn"><span class="cdot ${t.alive ? '' : 'off'}"></span>${esc(t.provider?.name || tr('IA'))}</span>
     ${t.agent ? `<span class="tf">${svg('bot')}${esc(t.agent.name)}</span>` : ''}
     ${model ? `<span class="tf">${svg('spark')}${esc(model)}</span>` : ''}
     <span class="grow"></span>
+    ${cost}
     ${cw != null && t.alive ? `<span class="tf ctx" data-tip="${tr('Contexte utilisé par la conversation')}"><span class="mini"><i style="width:${Math.min(100, cw)}%"></i></span>${fmtPct(Math.round(cw))}</span>` : ''}
     <span class="tf dim">${esc(ctxOf(t.projectId)?.path || '')}</span>`;
 }
@@ -650,16 +663,17 @@ function showCurrent() {
   const p = active(); const cur = currentTab();
   S.tabs.forEach((t) => t.pane.classList.toggle('on', t === cur));
   $('#terms').classList.toggle('on', !!cur);
+  $('#terms').classList.toggle('chatmode', !!cur?.isChat);
   $('#home').classList.toggle('on', !cur);
   if (!p) renderWelcome();
   $('#work').classList.toggle('noctx', !p || p.pseudo === 'machine' || p.pseudo === 'organizer');
-  if (cur) requestAnimationFrame(() => { try { cur.fit.fit(); } catch {} cur.term.focus(); });
+  if (cur) requestAnimationFrame(() => { if (cur.chat) return cur.chat.focus(); try { cur.fit.fit(); } catch {} cur.term.focus(); });
 }
-function fitActive() { const t = currentTab(); if (t) { try { t.fit.fit(); } catch {} } }
-async function closeTab(t) {
-  if (t.alive && t.kind !== 'shell' && t.kind !== 'ssh' && !(await confirmBox(tr('Fermer cette session ?'), tr('La conversation reste disponible dans <b>Reprendre</b>.'), tr('Fermer')))) return;
-  if (t.id) await invoke('pty_kill', { id: t.id }).catch(() => {});
-  t.term.dispose(); t.pane.remove();
+function fitActive() { const t = currentTab(); if (t?.fit) { try { t.fit.fit(); } catch {} } }
+async function closeTab(t, force = false) {
+  if (!force && t.alive && t.kind !== 'shell' && t.kind !== 'ssh' && !(await confirmBox(tr('Fermer cette session ?'), tr('La conversation reste disponible dans <b>Reprendre</b>.'), tr('Fermer')))) return;
+  if (t.id) await invoke(t.isChat ? 'chat_kill' : 'pty_kill', { id: t.id }).catch(() => {});
+  t.term?.dispose(); t.pane.remove();
   const sibs = S.tabs.filter((x) => x.projectId === t.projectId);
   const i = sibs.indexOf(t);
   S.tabs = S.tabs.filter((x) => x !== t);
@@ -670,6 +684,7 @@ async function closeTab(t) {
 function insertIntoTerminal(text) {
   const t = currentTab();
   if (!t || !t.alive || !t.id) { toast(tr('Aucune session active : lance d’abord l’IA.'), 'info'); return false; }
+  if (t.chat) { t.chat.insert(text); return true; }
   invoke('pty_write', { id: t.id, data: text }); t.term.focus(); return true;
 }
 const insertPaths = (paths) => insertIntoTerminal(paths.map(quotePath).join(' ') + ' ');
@@ -679,9 +694,12 @@ async function sendSummary() {
   let note = p.note_path;
   if (!note) { const np = await call('create_note', { id: p.id }); Object.assign(p, np); note = np.note_path; }
   const msg = tr("Mets à jour les notes du projet ({note}) avec un résumé concis de cette session : objectif, décisions prises, état actuel, prochaines étapes, infos techniques utiles (chemins, commandes, accès). Remplace ce qui est obsolète au lieu d'empiler, garde la fiche courte et structurée, et mets à jour le champ updated du frontmatter.", { note });
-  await invoke('pty_write', { id: t.id, data: msg });
-  setTimeout(() => invoke('pty_write', { id: t.id, data: '\r' }), 250);
-  t.term.focus();
+  if (t.chat) await t.chat.send(msg);
+  else {
+    await invoke('pty_write', { id: t.id, data: msg });
+    setTimeout(() => invoke('pty_write', { id: t.id, data: '\r' }), 250);
+    t.term.focus();
+  }
   toast(tr('Résumé demandé à l’IA'), 'ok');
 }
 
@@ -995,7 +1013,7 @@ async function renderMermaid(pv, seq) {
   const holder = el('<div class="mmd"></div>'); holder.innerHTML = out;
   const sv = holder.querySelector('svg'); const vb = sv?.viewBox?.baseVal;
   let w = 800, h = 600;
-  if (sv && vb && vb.width) { sv.removeAttribute('style'); w = vb.width; h = vb.height; sv.setAttribute('width', w); sv.setAttribute('height', h); }
+  if (sv && vb && vb.width) { sv.style.removeProperty('max-width'); /* Mermaid 13 met ses couleurs dans « style » : on ne retire que la largeur max */ w = vb.width; h = vb.height; sv.setAttribute('width', w); sv.setAttribute('height', h); }
   const z = zoomable(holder, () => ({ w, h })); $('#stage').append(z);
   requestAnimationFrame(() => z.fitIt());
   fileInfo(pv, [`<span><b>${tr('Schéma Mermaid')}</b></span>`]);
@@ -1136,7 +1154,7 @@ function dropTarget(pos) {
 function markDrop(pos) {
   clearDrop(); const t = dropTarget(pos); const hint = $('#drop-hint');
   if (t.kind === 'explorer') { $('#extree').classList.add('drop'); hint.textContent = tr('Dépose pour copier dans le projet'); }
-  else { currentTab()?.pane.classList.add('drop'); hint.textContent = currentTab() ? tr('Dépose pour insérer le chemin dans la session') : tr('Ouvre une session pour y déposer des fichiers'); }
+  else { currentTab()?.pane.classList.add('drop'); hint.textContent = currentTab()?.chat ? tr('Dépose pour joindre au message') : currentTab() ? tr('Dépose pour insérer le chemin dans la session') : tr('Ouvre une session pour y déposer des fichiers'); }
 }
 async function onDrop({ paths, position }) {
   $('#drop-hint').classList.remove('show'); clearDrop();
@@ -1149,7 +1167,8 @@ async function onDrop({ paths, position }) {
     toast(trn(done.length, '{n} élément copié dans le projet', '{n} éléments copiés dans le projet'), 'ok');
     if (dest !== p.path) S.ex.open.add(dest);
     renderExplorer();
-  } else insertPaths(paths);
+  } else if (currentTab()?.chat) currentTab().chat.dropPaths(paths);
+  else insertPaths(paths);
 }
 document.addEventListener('paste', async (e) => {
   if (!e.target.closest?.('.term-pane')) return;
@@ -1294,6 +1313,11 @@ function renderSettings() {
       </div>
     </section>
     <section class="set-sec" data-sec="term">
+      <div class="card set-card"><h3>${tr('SESSIONS IA')}</h3>
+      <div class="set"><div><h4>${tr('Affichage des sessions')}</h4><p>${tr('Chat : une conversation moderne, avec les actions de l’IA en cartes lisibles et les autorisations en boutons. Terminal : l’affichage d’origine de Claude Code, pour les habitués.')}</p></div>
+        <div><div class="seg inline" id="st-view"><button data-v="chat" class="${(s.session_view || 'chat') !== 'terminal' ? 'on' : ''}">${tr('Chat')}</button><button data-v="terminal" class="${s.session_view === 'terminal' ? 'on' : ''}">${tr('Terminal')}</button></div>
+        <p class="dim" style="margin:8px 0 0;font-size:12.5px">${tr('S’applique aux nouvelles sessions. Les autres outils en ligne de commande (Codex, Gemini…) restent en terminal.')}</p></div></div>
+      </div>
       <div class="card set-card"><h3>${tr('TERMINAL')}</h3>
       <div class="set"><div><h4>${tr('Couleurs du terminal')}</h4><p>${tr('Le terminal peut suivre le thème de l’interface ou rester sombre.')}</p></div><div><div class="seg inline" id="st-tt"><button data-v="auto" class="${(s.term_theme || 'auto') === 'auto' ? 'on' : ''}">${tr('Suivre le thème')}</button><button data-v="dark" class="${s.term_theme === 'dark' ? 'on' : ''}">${tr('Toujours sombre')}</button></div></div></div>
       <div class="set"><div><h4>${tr('Taille du texte')}</h4><p>${tr('Dans le terminal.')}</p></div><div class="irow" style="max-width:220px"><input class="inp" type="number" min="9" max="24" id="st-font" value="${s.font_size}"><span class="dim">px</span></div></div>
@@ -1358,6 +1382,7 @@ function renderSettings() {
   $('#st-user').onchange = (e) => { s.user_name = e.target.value.trim(); saveSettingsSoon(); renderMe(); };
   $('#st-logo').onclick = async () => { const f = await call('pick_file', { name: 'Image', exts: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }); if (!f) return; s.logo = await call('save_logo', { src: f }); saveSettingsSoon(); await applyBrand(); renderSettings(); };
   $('#st-logo-reset') && ($('#st-logo-reset').onclick = async () => { s.logo = ''; saveSettingsSoon(); await applyBrand(); renderSettings(); });
+  $$('#st-view button').forEach((b) => (b.onclick = () => { s.session_view = b.dataset.v; saveSettingsSoon(); renderSettings(); }));
   $$('#st-tt button').forEach((b) => (b.onclick = () => { s.term_theme = b.dataset.v; saveSettingsSoon(); applyTermTheme(); renderSettings(); }));
   $$('#st-lang button').forEach((b) => (b.onclick = () => { s.language = b.dataset.v; saveSettingsSoon(); setLang(s.language); invoke('set_ui_lang', { lang: I18N.lang }).catch(() => {}); relocalize(); }));
   $('#st-goconn').onclick = (e) => { e.preventDefault(); setView('conn'); };
@@ -1412,7 +1437,7 @@ async function openImport() {
   if (ps[0]) { selectProject(ps[0].id); setView('work'); }
 }
 async function killProjectTabs(pid) {
-  for (const t of S.tabs.filter((t) => t.projectId === pid)) { if (t.id) await invoke('pty_kill', { id: t.id }).catch(() => {}); t.term.dispose(); t.pane.remove(); }
+  for (const t of S.tabs.filter((t) => t.projectId === pid)) { if (t.id) await invoke(t.isChat ? 'chat_kill' : 'pty_kill', { id: t.id }).catch(() => {}); t.term?.dispose(); t.pane.remove(); }
   S.tabs = S.tabs.filter((t) => t.projectId !== pid); S.activeTab[pid] = null;
 }
 function archiveProject(p) {
@@ -1620,6 +1645,8 @@ async function boot() {
   showIPanel(S.ipanel);
   await listen('pty-data', (e) => onPtyData(e.payload));
   await listen('pty-exit', (e) => onPtyExit(e.payload));
+  await listen('chat-ev', (e) => onChatEvent(e.payload));
+  await listen('chat-exit', (e) => onChatExit(e.payload));
   await listen('deck-preview', (e) => onPreview(e.payload));
   await listen('tasks-changed', () => reloadTasks().then(refreshTaskViews));
   await listen('organize-changed', () => reloadOrganization());

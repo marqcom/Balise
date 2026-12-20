@@ -288,3 +288,49 @@ pub fn list_sessions(path: &str) -> Vec<SessionInfo> {
     }
     out
 }
+
+/// Messages d'une conversation existante, pour l'afficher dans la vue chat à la reprise
+/// (Claude Code ne les renvoie pas en mode sans terminal). Gros contenus tronqués, 600 derniers échanges.
+pub fn history(path: &str, id: &str) -> Vec<Value> {
+    if !crate::util::safe_id(id) {
+        return vec![];
+    }
+    let Some(d) = sessions_dir_for(path) else { return vec![] };
+    let Ok(f) = std::fs::File::open(d.join(format!("{id}.jsonl"))) else { return vec![] };
+    fn clip(v: &mut Value) {
+        match v {
+            Value::String(s) if s.chars().count() > 4000 => {
+                let t: String = s.chars().take(4000).collect();
+                *s = format!("{t}\n…");
+            }
+            Value::Array(a) => a.iter_mut().for_each(clip),
+            Value::Object(o) => {
+                // Images collées : inutile de recharger leurs données.
+                if o.get("type").and_then(|x| x.as_str()) == Some("image") {
+                    o.remove("source");
+                }
+                o.values_mut().for_each(clip)
+            }
+            _ => {}
+        }
+    }
+    let mut out: Vec<Value> = vec![];
+    for line in BufReader::new(f).lines().flatten() {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if t != "user" && t != "assistant" {
+            continue;
+        }
+        if v.get("isSidechain").and_then(|x| x.as_bool()) == Some(true) || v.get("isMeta").and_then(|x| x.as_bool()) == Some(true) {
+            continue;
+        }
+        let Some(mut msg) = v.get("message").cloned() else { continue };
+        clip(&mut msg);
+        out.push(serde_json::json!({"type": t, "message": msg}));
+    }
+    let n = out.len();
+    if n > 600 {
+        out.drain(0..n - 600);
+    }
+    out
+}

@@ -263,3 +263,44 @@ pub fn archive(p: &Project, settings: &Settings) -> Result<String, String> {
     }
     Ok(dest_s)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Parcours du dossier (walkdir) : sous-dossiers inclus, dossiers lourds écartés en export léger.
+    #[test]
+    fn export_parcourt_les_sous_dossiers() {
+        let root = std::env::temp_dir().join(format!("balise-test-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for d in ["src/a/b", "node_modules/pkg", "vide"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("README.md"), "racine").unwrap();
+        std::fs::write(root.join("src/a/b/profond.txt"), "profond").unwrap();
+        std::fs::write(root.join("node_modules/pkg/index.js"), "lourd").unwrap();
+        let names = |light: bool| {
+            let zip = root.with_extension(if light { "light.zip" } else { "full.zip" });
+            let f = File::create(&zip).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            add_dir(&mut zw, &root, "p0/files", light).unwrap();
+            zw.finish().unwrap();
+            let mut ar = zip::ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+            let mut v: Vec<String> = (0..ar.len()).map(|i| ar.by_index(i).unwrap().name().unwrap().to_string()).collect();
+            let mut txt = String::new();
+            ar.by_name("p0/files/src/a/b/profond.txt").unwrap().read_to_string(&mut txt).unwrap();
+            assert_eq!(txt, "profond");
+            let _ = std::fs::remove_file(&zip);
+            v.sort();
+            v
+        };
+        let full = names(false);
+        assert!(full.contains(&"p0/files/README.md".to_string()));
+        assert!(full.contains(&"p0/files/node_modules/pkg/index.js".to_string()));
+        assert!(full.iter().any(|n| n.trim_end_matches('/') == "p0/files/vide"));
+        let light = names(true);
+        assert!(light.contains(&"p0/files/src/a/b/profond.txt".to_string()));
+        assert!(!light.iter().any(|n| n.contains("node_modules")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

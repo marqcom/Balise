@@ -21,6 +21,7 @@ mod manage;
 mod mcp;
 mod providers;
 mod pty;
+mod chat;
 mod store;
 mod util;
 
@@ -37,6 +38,7 @@ use util::*;
 pub struct AppState {
     pub store: Mutex<store::Store>,
     pub ptys: pty::PtyManager,
+    pub chats: chat::Chats,
     pub port: Mutex<u16>,
 }
 
@@ -271,8 +273,12 @@ fn deck_prompt(p: &Project, app_name: &str) -> String {
     s
 }
 
-#[tauri::command]
-fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
+/// Ce qu'il faut lancer pour une session : programme, arguments, dossier, environnement.
+/// `first` : consigne de départ (agent, tâche, tri), envoyée comme premier message ; `claude` : vrai Claude Code.
+struct Plan { prog: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, first: Option<String>, claude: bool }
+
+/// `chat` : session affichée en conversation (consigne adaptée : images en ligne, pas de terminal).
+fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
     let p = context(&st, &req.project_id)?;
     let s = settings(&st);
     let task = req.task_id.as_ref().and_then(|id| st.store.lock().unwrap().tasks.iter().find(|t| &t.id == id && t.project_id == p.id).cloned());
@@ -290,14 +296,14 @@ fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
     if req.kind == "shell" {
         // macOS / Linux : shell de connexion, pour retrouver le même environnement qu'un terminal ouvert à la main.
         let shell_args = if cfg!(windows) { vec![] } else { vec!["-l".to_string()] };
-        return st.ptys.spawn(app.clone(), &s.shell_cmd, shell_args, &p.path, req.cols, req.rows, vec![]);
+        return Ok(Plan { prog: s.shell_cmd.clone(), args: shell_args, cwd: p.path.clone(), env: vec![], first: None, claude: false });
     }
     if req.kind == "ssh" {
         let host = req.resume.clone().unwrap_or_default();
         if host.is_empty() || host.starts_with('-') || host.contains(char::is_whitespace) {
             return Err("Hôte SSH invalide".into());
         }
-        return st.ptys.spawn(app.clone(), "ssh", vec![host], &p.path, req.cols, req.rows, vec![]);
+        return Ok(Plan { prog: "ssh".into(), args: vec![host], cwd: p.path.clone(), env: vec![], first: None, claude: false });
     }
     // Agent et connexion : l'agent impose sa connexion, sinon celle demandée, sinon la connexion active.
     let (agent, prov) = {
@@ -333,16 +339,14 @@ fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
         if !first.is_empty() {
             args.push(first);
         }
-        return st.ptys.spawn(app.clone(), &prov.cli, args, &p.path, req.cols, req.rows, env);
+        return Ok(Plan { prog: prov.cli.clone(), args, cwd: p.path.clone(), env, first: None, claude: false });
     }
     let mut args: Vec<String> = vec![];
     // La consigne de départ d'un agent passe en premier (avant les options à valeurs multiples).
     let org_prompt = if organizer && req.kind == "claude" { organize::organizer_prompt(&s.app_name) } else { String::new() };
     let first = [agent.as_ref().map(|a| a.prompt.trim().to_string()).unwrap_or_default(), task_prompt.clone().unwrap_or_default(), org_prompt]
         .into_iter().filter(|x| !x.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
-    if !first.is_empty() {
-        args.push(first);
-    }
+    let first = Some(first).filter(|x| !x.is_empty());
     match req.kind.as_str() {
         "resume" => {
             if let Some(r) = req.resume {
@@ -392,6 +396,9 @@ fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
         }
     }
     let mut sys = deck_prompt(&p, &s.app_name);
+    if chat {
+        sys.push_str("\n\nAFFICHAGE : l'utilisateur te voit dans une interface de conversation (pas un terminal) qui affiche le Markdown. Pour lui montrer une image (fichier du projet, capture, image que tu viens de créer), écris-la en Markdown avec son chemin : ![description](chemin/vers/image.png) ; elle s'affiche directement dans la conversation. Les schémas en bloc ```mermaid sont dessinés aussi.");
+    }
     if let Some(a) = &agent {
         sys.push_str(&format!("\n\nRÔLE — tu incarnes l'agent « {} ». {}", a.name, a.role));
         if !a.model.trim().is_empty() {
@@ -420,7 +427,76 @@ fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
     for extra in s.claude_args.split_whitespace() {
         args.push(extra.to_string());
     }
-    st.ptys.spawn(app.clone(), &s.claude_cmd, args, &p.path, req.cols, req.rows, env)
+    Ok(Plan { prog: s.claude_cmd.clone(), args, cwd: p.path.clone(), env, first, claude: true })
+}
+
+#[tauri::command]
+fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
+    let (cols, rows) = (req.cols, req.rows);
+    let mut pl = launch_plan(&st, req, false)?;
+    // En terminal, la consigne de départ est le premier argument de Claude Code.
+    if let Some(f) = pl.first.take() {
+        pl.args.insert(0, f);
+    }
+    st.ptys.spawn(app, &pl.prog, pl.args, &pl.cwd, cols, rows, pl.env)
+}
+
+/// Session IA en vue chat. Erreur « chat-unsupported » si la connexion n'est pas Claude Code
+/// (autre outil en ligne de commande) : l'interface ouvre alors un terminal.
+#[tauri::command]
+fn chat_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<Value, String> {
+    let pl = launch_plan(&st, req, true)?;
+    if !pl.claude {
+        return Err("chat-unsupported".into());
+    }
+    let mut args: Vec<String> = chat::CHAT_ARGS.iter().map(|x| x.to_string()).collect();
+    args.extend(pl.args);
+    let id = st.chats.spawn(app, &pl.prog, args, &pl.cwd, pl.env)?;
+    let mut turn = 0;
+    if let Some(f) = &pl.first {
+        turn = st.chats.user(&id, &chat::user_message(f, &[]))?;
+    }
+    Ok(json!({"id": id, "first": pl.first, "turn": turn}))
+}
+
+#[derive(Deserialize)]
+struct ChatImage {
+    media: String,
+    data: String,
+}
+
+#[tauri::command]
+fn chat_send(st: St, id: String, text: String, images: Option<Vec<ChatImage>>) -> Result<u32, String> {
+    let imgs: Vec<(String, String)> = images.unwrap_or_default().into_iter()
+        .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media.as_str()))
+        .map(|i| (i.media, i.data)).collect();
+    st.chats.user(&id, &chat::user_message(&text, &imgs))
+}
+
+/// « Annuler les changements de cette réponse » : restaure les fichiers modifiés par les outils d'édition.
+#[tauri::command]
+fn chat_undo(st: St, id: String, turn: u32) -> Result<Value, String> {
+    st.chats.undo(&id, turn)
+}
+
+/// Réponse à une demande de permission, ou interruption (« Stop »).
+#[tauri::command]
+fn chat_control(st: St, id: String, msg: Value) -> Result<(), String> {
+    let t = msg.get("type").and_then(|x| x.as_str()).unwrap_or("");
+    if t != "control_response" && t != "control_request" {
+        return Err("Message refusé".into());
+    }
+    st.chats.send(&id, &msg)
+}
+
+#[tauri::command]
+async fn chat_history(path: String, id: String) -> Result<Vec<Value>, String> {
+    Ok(claude_data::history(&path, &id))
+}
+
+#[tauri::command]
+fn chat_kill(st: St, id: String) {
+    st.chats.kill(&id)
 }
 
 #[tauri::command]
@@ -1090,7 +1166,7 @@ fn main() {
             // Langue connue avant que l'interface ne s'affiche (démarrage discret, automatisations).
             set_lang(if !store.settings.language.is_empty() { &store.settings.language } else if !store.settings.last_lang.is_empty() { &store.settings.last_lang } else { "fr" });
             let pref = store.settings.mcp_port;
-            let state = Arc::new(AppState { store: Mutex::new(store), ptys: pty::PtyManager::default(), port: Mutex::new(0) });
+            let state = Arc::new(AppState { store: Mutex::new(store), ptys: pty::PtyManager::default(), chats: chat::Chats::default(), port: Mutex::new(0) });
             app.manage(state.clone());
             let port = mcp::start(app.handle().clone(), pref);
             *state.port.lock().unwrap() = port;
@@ -1139,7 +1215,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, project_stats, discover, add_projects, create_project, update_project, mark_opened,
-            set_onboarded, save_settings, create_note, pty_spawn, pty_write, pty_resize, pty_kill,
+            set_onboarded, save_settings, create_note, pty_spawn, pty_write, pty_resize, pty_kill, chat_spawn, chat_send, chat_control, chat_kill, chat_undo, chat_history,
             list_sessions, list_dir, read_data_url, read_text, write_text, save_capture, copy_into, open_path,
             git_info, git_diff, list_previews, get_preview, delete_preview, add_preview, open_url_window,
             pick_folder, pick_file, save_file, export_projects, import_zip, archive_project, restore_project,
@@ -1159,6 +1235,7 @@ fn main() {
         tauri::RunEvent::Exit => {
             if let Some(st) = h.try_state::<Arc<AppState>>() {
                 st.ptys.kill_all();
+                st.chats.kill_all();
             }
         }
         // macOS : clic sur l'icône du Dock alors que la fenêtre est cachée.

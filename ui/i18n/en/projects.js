@@ -284,4 +284,18 @@ Object.assign(I18N.dict.en, {
   '<b>Tu valides</b> (ou tu ajustes en lui répondant), puis elle applique et te fait un récapitulatif.': '<b>You approve</b> (or adjust by replying), then it applies the changes and gives you a summary.',
   'Sans risque': 'Risk-free',
   'Rien n’est supprimé, déplacé ou renommé sur le disque : seule l’organisation dans {app} change. Un élément « qui n’est pas un projet » est simplement retiré de la liste.': 'Nothing is deleted, moved or renamed on disk: only the organization in {app} changes. An item that’s “not a project” is simply removed from the list.',
+  // vue d'ensemble : page de lecture
+  'Note liée introuvable : {name}': 'Linked note not found: {name}',
+  'actif {ago}': 'active {ago}',
+  '{n} tâche ouverte': '{n} open task',
+  '{n} tâches ouvertes': '{n} open tasks',
+  '{n} tâche': '{n} task',
+  '{n} tâches': '{n} tasks',
+  '{n} en cours': '{n} in progress',
+  'Git': 'Git',
+  'Fait partie de': 'Part of',
+  'Activité': 'Activity',
+  'Découpe un grand projet en parties (ex. « Visuels », « Vidéo », « Publicité »)': 'Split a big project into parts (e.g. “Visuals”, “Video”, “Ads”)',
+  'Tout voir': 'View all',
+  'Pas encore d’activité': 'No activity yet',
 });

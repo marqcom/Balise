@@ -91,6 +91,8 @@ pub struct Settings {
     pub active_provider: String,
     /// Terminal : « auto » (suit le thème) ou « dark ».
     pub term_theme: String,
+    /// Sessions IA : « chat » (par défaut) ou « terminal ».
+    pub session_view: String,
     /// Fermer la fenêtre la réduit dans la zone de notification (les automatisations continuent).
     pub keep_running: bool,
     /// Langue choisie : « » (automatique, selon le système), « fr » ou « en ».
@@ -119,6 +121,7 @@ impl Default for Settings {
             user_name: String::new(),
             active_provider: "claude".into(),
             term_theme: "auto".into(),
+            session_view: "chat".into(),
             keep_running: true,
             language: String::new(),
             last_lang: String::new(),
