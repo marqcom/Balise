@@ -19,13 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9"
 tiny_http = "0.12"
-base64 = "0.22"
+base64 = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 trash = "5"
-dirs = "6"
+dirs = "7"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
-walkdir = "2"
+walkdir = "3"
 
 # Coffre à secrets du système : Gestionnaire d'identification (Windows), Trousseau (macOS),
 # Secret Service / GNOME Keyring / KWallet (Linux).
