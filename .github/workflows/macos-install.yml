@@ -1,0 +1,55 @@
+# Vérifie, sur de vrais Mac de GitHub (Apple Silicon et Intel), que la commande d'installation
+# macOS fonctionne et que Balise démarre bien (pas tué par Gatekeeper).
+# - À chaque publication de version : teste la dernière version publiée.
+# - À la main (Actions › macOS install test › Run workflow) : teste une version encore en brouillon.
+name: macOS install test
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version en brouillon à tester (ex. v4.1.1). Vide : dernière version publiée.'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download draft archive
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.tag }}" -p 'Balise_universal.app.tar.gz' -D "$RUNNER_TEMP"
+      - name: Install with the one-line command
+        env:
+          BALISE_NO_OPEN: '1'
+          BALISE_ARCHIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && format('{0}/Balise_universal.app.tar.gz', runner.temp) || '' }}
+        run: sh scripts/install-macos.sh
+      - name: Signature
+        run: |
+          APP=/Applications/Balise.app
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature'
+          if xattr -l "$APP" | grep -q com.apple.quarantine; then echo "quarantaine présente"; exit 1; fi
+      - name: Launch Balise for 15 seconds
+        run: |
+          open -a /Applications/Balise.app
+          sleep 15
+          if ! pgrep -x balise; then
+            echo "Balise ne tourne pas"
+            log show --last 2m --predicate 'process == "syspolicyd" OR process == "kernel"' | tail -40
+            exit 1
+          fi
+          echo "Balise tourne"
+          pkill -x balise || true

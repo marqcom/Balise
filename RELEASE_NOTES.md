@@ -1,13 +1,11 @@
-**Balise 4.1.0**
+**Balise 4.1.1**
 
-- Settings reorganised into tabs: General, Appearance, Terminal & preview, Data, Shortcuts, About.
-- Settings › About shows the installed version and a "Check for updates" button.
-- Updates are offered, not forced: install now or later. A dot on the settings gear reminds you a new version is waiting.
+- macOS: the app is now properly signed (ad-hoc) on Intel and Apple Silicon, so it can be opened. New one-line install with no security warning: `curl -fsSL https://raw.githubusercontent.com/marqcom/Balise/main/scripts/install-macos.sh | bash`
+- Security: diagram library updated (Mermaid 13), which removes a low-severity issue in KaTeX.
 
 ---
 
-- Réglages réorganisés en onglets : Général, Apparence, Terminal et aperçu, Données, Raccourcis, À propos.
-- Réglages › À propos affiche la version installée et un bouton « Vérifier les mises à jour ».
-- Les mises à jour sont proposées, plus imposées : maintenant ou plus tard. Un point sur la roue des réglages rappelle qu'une version attend.
+- macOS : l'app est désormais signée correctement (ad-hoc) sur Intel et Apple Silicon, elle peut donc s'ouvrir. Nouvelle installation en une commande, sans avertissement de sécurité (voir le README).
+- Sécurité : bibliothèque de diagrammes mise à jour (Mermaid 13), ce qui retire une faille mineure de KaTeX.
 
 Download the installer for your system below. Already installed? Balise offers the update by itself.
