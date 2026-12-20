@@ -62,6 +62,12 @@ function mdSafe(src) {
   return DOMPurify.sanitize(marked.parse(String(src || '')), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'], FORBID_ATTR: ['style'] });
 }
 
+/** SVG produit par Mermaid → nettoyé avant insertion. Mermaid (securityLevel « strict ») filtre déjà
+ *  les libellés ; ceci est une seconde barrière, car la source du schéma vient de l'IA. */
+function svgSafe(svgText) {
+  return DOMPurify.sanitize(String(svgText || ''), { ADD_TAGS: ['foreignObject'], HTML_INTEGRATION_POINTS: { foreignobject: true }, FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'button'] });
+}
+
 /** La connexion intégrée garde son nom d'origine en données ; on l'affiche dans la langue courante. */
 function localProviders(list) {
   return (list || []).map((p) => (p.id === 'claude' && ['Abonnement Claude', 'Claude subscription'].includes(p.name) ? { ...p, name: tr('Abonnement Claude') } : p));

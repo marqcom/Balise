@@ -1010,7 +1010,7 @@ async function renderMermaid(pv, seq) {
   const src = pv.content || (pv.path ? await invoke('read_text', { path: pv.path }) : '');
   const { svg: out } = await mermaid.render('mmd' + ++mmdSeq, src);
   if (seq !== pvSeq) return;
-  const holder = el('<div class="mmd"></div>'); holder.innerHTML = out;
+  const holder = el('<div class="mmd"></div>'); holder.innerHTML = svgSafe(out);
   const sv = holder.querySelector('svg'); const vb = sv?.viewBox?.baseVal;
   let w = 800, h = 600;
   if (sv && vb && vb.width) { sv.style.removeProperty('max-width'); /* Mermaid 13 met ses couleurs dans « style » : on ne retire que la largeur max */ w = vb.width; h = vb.height; sv.setAttribute('width', w); sv.setAttribute('height', h); }

@@ -744,7 +744,7 @@ async function chMermaid(pre, src) {
   try {
     const { svg: out } = await mermaid.render('chmmd' + ++chMmdSeq, src);
     const box = el(`<div class="ch-mmd"><div class="in"></div><button class="btn soft sm">${svg('expand')}${tr('Ouvrir dans l’aperçu')}</button></div>`);
-    box.querySelector('.in').innerHTML = out;
+    box.querySelector('.in').innerHTML = svgSafe(out);
     box.querySelector('button').onclick = () => { if (S.ipanel !== 'preview') showIPanel('preview'); renderPreview({ kind: 'mermaid', title: tr('Schéma'), content: src, transient: true }); };
     if (pre.isConnected) pre.replaceWith(box);
   } catch { document.getElementById('dchmmd' + chMmdSeq)?.remove(); }
