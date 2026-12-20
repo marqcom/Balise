@@ -1152,11 +1152,11 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .bk-prog .bar i { display: block; height: 100%; width: 0; background: var(--orange); transition: width .2s; }
 
 /* ---------- macOS : boutons de fenêtre natifs (feux tricolores) en haut à gauche ---------- */
-.os-mac .wc { display: none; }
-.os-mac .side { padding-top: 34px; }
-.os-mac .side .logo { height: 50px; padding-bottom: 12px; }
+.os-macos .wc { display: none; }
+.os-macos .side { padding-top: 44px; }
+.os-macos .side .logo { height: 50px; padding-bottom: 12px; }
 
-/* ---------- mise à jour obligatoire ---------- */
+/* ---------- fenêtre de mise à jour ---------- */
 .upd-veil { z-index: 200; align-items: center; padding-top: 20px; }
 .upd .mbody { text-align: center; padding-top: 28px; }
 .upd h3 { margin: 12px 0 6px; font-size: 19px; }
