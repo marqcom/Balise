@@ -468,7 +468,7 @@ function renderOverview(p, body) {
       <span class="k">${svg('folder')}${tr('Dossier')}</span>
       <span class="v"><button class="ova-path" id="ov-open" data-tip="${tr('Ouvrir le dossier')}" title="${esc(p.path)}"><span>${esc(p.path)}</span>${svg('ext')}</button></span>
       ${g?.is_repo ? `<span class="k">${svg('git')}${tr('Git')}</span>
-      <span class="v"><b>${esc(g.branch || tr('détaché'))}</b>${g.changes.length ? `<button class="pill warn" id="ov-gtoggle">${trn(g.changes.length, '{n} modification', '{n} modifications')}${svg('chev')}</button>` : `<span class="pill ok">${tr('à jour')}</span>`}${g.ahead_behind ? `<span class="dim">${esc(g.ahead_behind)}</span>` : ''}</span>
+      <span class="v"><b>${esc(g.branch || tr('détaché'))}</b>${g.changes.length ? `<button class="pill warn" id="ov-gtoggle">${trn(g.changes.length, '{n} modification', '{n} modifications')}${svg('chev')}</button>` : `<span class="pill ok">${tr('à jour')}</span>`}${g.ahead_behind && (g.ahead || g.behind) ? `<span class="dim">${esc(g.ahead_behind)}</span>` : ''}${gitButtons(g)}</span>
       ${g.changes.length ? `<span class="v gfiles" id="ov-gfiles" hidden>${g.changes.slice(0, 12).map(([st, f]) => `<button class="gfile" data-f="${esc(f)}"><span class="gs ${esc(st.trim() === '??' ? 'N' : st.trim()[0])}">${esc(st.trim() === '??' ? 'N' : st.trim())}</span><span>${esc(f)}</span></button>`).join('')}</span>` : ''}` : ''}
       <span class="k">${svg('server')}${tr('Machines')}</span>
       <span class="v">${machines.map((m) => `<button class="mchip" data-m="${esc(m)}">${svg('server')}${esc(m)}<span class="st ${machineDot({ name: m })}"></span></button>`).join('')}<button class="mchip add" id="ov-mach">${svg('plus')}${machines.length ? tr('Modifier') : tr('Lier une machine')}</button></span>
@@ -511,6 +511,7 @@ function renderOverview(p, body) {
   $('#ov-convs') && ($('#ov-convs').onclick = () => { S.seg[p.id] = 'convs'; LS.set('seg', S.seg); renderHome(); });
   body.querySelectorAll('.cv').forEach((b) => (b.onclick = () => { const s = sessions.find((x) => x.id === b.dataset.s); openTab('resume', { resume: s.id, title: s.title }); }));
   $('#ov-open').onclick = () => call('open_path', { target: p.path });
+  body.querySelectorAll('[data-gsync]').forEach((b) => (b.onclick = () => gitSync(p, b.dataset.gsync)));
   $('#ov-gtoggle') && ($('#ov-gtoggle').onclick = (e) => { const l = $('#ov-gfiles'); l.hidden = !l.hidden; e.currentTarget.classList.toggle('open', !l.hidden); });
   body.querySelectorAll('.gfile').forEach((r) => (r.onclick = async () => {
     const file = r.dataset.f.replace(/^"|"$/g, '').split(' -> ').pop();
@@ -1029,4 +1030,49 @@ async function reloadOrganization() {
   renderProjects(); renderCrumb();
   refreshInbox();
   if (S.view === 'work' && !currentTab()) { const p = active(); if (!p) renderWelcome(); else if (!isPseudo(p)) renderHome(); }
+}
+
+/* ---------- Git en un clic : enregistrer, envoyer, récupérer ---------- */
+const remoteLabel = (u) => String(u || '').replace(/^[a-z+]+:\/\/([^@/]*@)?/i, '').replace(/^[^@]*@([^:]+):/, '$1/').replace(/\.git$/, '').replace(/^([a-z]:)?[\\/].*[\\/]/i, '');
+function gitButtons(g) {
+  const out = [];
+  if (g.behind) out.push(`<button class="btn sm soft" data-gsync="pull" data-tip="${tr('Récupérer les nouveautés de {r}', { r: esc(remoteLabel(g.remote)) })}">${ico('download')}${trn(g.behind, 'Récupérer {n} nouveauté', 'Récupérer {n} nouveautés')}</button>`);
+  if (g.changes.length) out.push(`<button class="btn sm pri" data-gsync="commit">${ico('upload')}${g.remote ? tr('Enregistrer et envoyer') : tr('Enregistrer une version')}</button>`);
+  else if (g.remote && (g.ahead || !g.upstream)) out.push(`<button class="btn sm pri" data-gsync="push">${ico('upload')}${g.ahead ? trn(g.ahead, 'Envoyer {n} version', 'Envoyer {n} versions') : tr('Envoyer')}</button>`);
+  return out.join('');
+}
+async function gitSync(p, what) {
+  const g = S.git[p.id]; if (!g) return;
+  const r = remoteLabel(g.remote);
+  const run = async (actions, message) => {
+    try {
+      await invoke('git_sync', { path: p.path, actions, message: message || null });
+      toast(actions.includes('push') ? tr('Envoyé sur {r}', { r }) : actions.includes('pull') ? tr('Projet à jour') : tr('Version enregistrée'), 'ok');
+      return true;
+    } catch (e) {
+      const m = String(e?.message || e);
+      const hint = /rejected|fetch first|non-fast-forward/i.test(m) ? tr('Le dépôt distant contient des nouveautés : récupère-les d’abord.')
+        : /Authentication|could not read Username|Permission denied|403/i.test(m) ? tr('Connexion refusée : vérifie ton compte dans Outils › Git et GitHub.')
+        : /Please tell me who you are|user\.email/i.test(m) ? tr('Git ne connaît pas encore ton nom et ton e-mail : renseigne-les dans Outils › Git et GitHub.')
+        : /not possible to fast-forward|diverge/i.test(m) ? tr('Tes modifications et celles du dépôt distant divergent : demande à l’IA de les fusionner.') : '';
+      modal({ title: tr('Git n’a pas pu terminer'), size: 'sm', body: `${hint ? `<p>${esc(hint)}</p>` : ''}<pre class="ch-pre" style="max-height:220px">${esc(m.slice(0, 3000))}</pre>`, buttons: [{ label: tr('Fermer') }] });
+      return false;
+    } finally { loadHome(p); }
+  };
+  if (what !== 'commit') return run([what]);
+  const n = g.changes.length;
+  const body = el(`<div>
+    <p style="margin-bottom:12px">${trn(n, '{n} fichier modifié sera enregistré dans une nouvelle version du projet.', '{n} fichiers modifiés seront enregistrés dans une nouvelle version du projet.')}</p>
+    <div class="field"><label>${tr('Ce qui a changé')}</label><textarea class="inp" rows="3" spellcheck="true"></textarea></div>
+    ${g.remote ? `<label class="check" style="margin-top:12px;overflow-wrap:anywhere"><input type="checkbox" checked> ${tr('Envoyer aussi sur {r}', { r: esc(r) })}</label>` : ''}
+  </div>`);
+  const ta = body.querySelector('textarea');
+  ta.value = tr('Mise à jour du {date}', { date: new Date().toLocaleDateString(I18N.lang === 'en' ? 'en-US' : 'fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) });
+  const v = modal({ title: tr('Enregistrer une version'), size: 'sm', body, buttons: [{ label: tr('Annuler') }, { label: g.remote ? tr('Enregistrer et envoyer') : tr('Enregistrer'), cls: 'pri', action: async () => {
+    const msg = ta.value.trim(); if (!msg) { ta.focus(); return false; }
+    const push = body.querySelector('input[type=checkbox]')?.checked;
+    await run(push ? ['commit', 'push'] : ['commit'], msg);
+  } }] });
+  setTimeout(() => { ta.focus(); ta.select(); }, 60);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) v.querySelector('.btn.pri').click(); });
 }

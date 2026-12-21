@@ -127,8 +127,23 @@ pub fn copy_into(paths: Vec<String>, dest: &str) -> Result<Vec<String>, String> 
 pub fn open_path(target: &str, reveal: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // L'Explorateur analyse sa ligne de commande à sa façon : « "/select,C:\a b" » (guillemets autour de
+        // tout l'argument, ce que fait Command::arg) ouvre Documents dès que le chemin contient un espace.
+        // Il faut /select,"chemin", et des barres obliques inverses.
+        let is_url = target.contains("://") && !target.to_ascii_lowercase().starts_with("file://");
         let mut c = std::process::Command::new("explorer.exe");
-        if reveal { c.arg(format!("/select,{target}")); } else { c.arg(target); }
+        if is_url { c.arg(target); return c.spawn().map(|_| ()).map_err(e2s); }
+        let mut p = target.trim_start_matches("file:///").replace('/', "\\");
+        // Barres obliques inverses doublées : l’Explorateur ne les comprend pas (préfixe réseau conservé).
+        if p.len() > 2 && p.is_char_boundary(2) { let (head, rest) = p.split_at(2); let mut r = rest.to_string(); while r.contains("\\\\") { r = r.replace("\\\\", "\\"); } p = format!("{head}{r}"); }
+        if p.contains('"') { return Err("chemin invalide".into()); }
+        let mut reveal = reveal;
+        // Élément introuvable : ouvrir le dossier existant le plus proche plutôt que Documents.
+        if !Path::new(&p).exists() {
+            if let Some(par) = Path::new(&p).ancestors().skip(1).find(|a| a.is_dir()) { p = par.to_string_lossy().into(); reveal = false; }
+        }
+        if reveal { c.raw_arg(format!("/select,\"{p}\"")); } else { c.raw_arg(format!("\"{p}\"")); }
         return c.spawn().map(|_| ()).map_err(e2s);
     }
     #[cfg(target_os = "macos")]

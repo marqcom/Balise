@@ -709,9 +709,16 @@ pub fn claude_logout() -> Result<(), String> {
 
 /// Ouvre un terminal du système pour les connexions interactives (navigateur, code à saisir…).
 pub fn open_console(action: &str) -> Result<(), String> {
+    let claude_line;
     let line = match action {
-        "claude-login" => "claude auth login",
+        "claude-login" => {
+            // Juste installé, claude n'est pas encore dans le PATH du terminal : on passe son chemin complet.
+            let (p, pre) = resolve_program("claude");
+            claude_line = if pre.is_empty() && p != "claude" && !p.contains('"') { format!("\"{p}\" auth login") } else { "claude auth login".to_string() };
+            claude_line.as_str()
+        }
         "gh-login" => "gh auth login --web -h github.com",
+        "git-install" if cfg!(windows) => "winget install --id Git.Git -e",
         "gh-install" => {
             if cfg!(windows) { "winget install --id GitHub.cli -e" }
             else if cfg!(target_os = "macos") && resolve_program("brew").0 != "brew" { "brew install gh" }
@@ -743,4 +750,95 @@ pub fn open_console(action: &str) -> Result<(), String> {
         }
         Err(tr!(format!("Aucun terminal trouvé. Lance cette commande toi-même : {line}"), format!("No terminal found. Run this command yourself: {line}")))
     }
+}
+
+// ====================================================================== Installation des outils IA
+/// Un outil en ligne de commande est-il installé ? (Git et npm sont aussi signalés : certains outils en ont besoin.)
+pub fn tool_status(cmd: &str) -> Value {
+    let (p, pre) = resolve_program(cmd);
+    let found = p != cmd || !pre.is_empty() || (Path::new(cmd).is_absolute() && Path::new(cmd).exists());
+    let version = if found {
+        run_full(cmd, &["--version"], None, None).ok().filter(|r| r.0).map(|r| r.1.lines().next().unwrap_or("").trim().to_string()).unwrap_or_default()
+    } else { String::new() };
+    json!({"found": found, "version": version, "git": resolve_program("git").0 != "git", "npm": resolve_program("npm").0 != "npm"})
+}
+
+/// Paquet npm des outils qui s'installent par npm.
+fn npm_package(tool: &str) -> Option<&'static str> {
+    match tool {
+        "codex" => Some("@openai/codex"),
+        "gemini" => Some("@google/gemini-cli"),
+        "opencode" => Some("opencode-ai"),
+        _ => None,
+    }
+}
+
+/// Installe un outil (installateur officiel, sans droits administrateur) et renvoie chaque ligne de sa sortie
+/// par l'événement « tool-install » ; la dernière contient { done, ok, status }.
+pub fn tool_install(app: tauri::AppHandle, tool: String) -> Result<(), String> {
+    use std::io::BufRead;
+    use tauri::Emitter;
+    // BALISE_TEST_INSTALL : faux installateur pour les tests, pris en compte seulement dans les versions de développement.
+    let test = if cfg!(debug_assertions) { std::env::var("BALISE_TEST_INSTALL").ok() } else { None };
+    let mut c = if let Some(t) = &test {
+        let mut c = quiet_cmd(if cfg!(windows) { "powershell.exe" } else { "bash" });
+        if cfg!(windows) { c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", t]); } else { c.args(["-c", t]); }
+        c
+    } else if tool == "claude" {
+        if cfg!(windows) {
+            let mut c = quiet_cmd("powershell.exe");
+            c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"]);
+            c
+        } else {
+            let mut c = quiet_cmd("bash");
+            c.args(["-c", "curl -fsSL https://claude.ai/install.sh | bash"]);
+            c
+        }
+    } else if let Some(pkg) = npm_package(&tool) {
+        let (npm, pre) = resolve_program("npm");
+        if npm == "npm" && pre.is_empty() {
+            return Err(tr!("npm est introuvable : installe d’abord Node.js.", "npm not found: install Node.js first.").into());
+        }
+        let mut c = quiet_cmd(&npm);
+        c.args(pre).args(["install", "-g", pkg]);
+        c
+    } else {
+        return Err(tr!("Pas d’installation automatique pour cet outil.", "No automatic installation for this tool.").into());
+    };
+    c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
+    let mut child = c.spawn().map_err(e2s)?;
+    std::thread::spawn(move || {
+        let emit = |v: Value| { let _ = app.emit("tool-install", v); };
+        let err = child.stderr.take();
+        let app2 = app.clone();
+        let t = std::thread::spawn(move || {
+            if let Some(e) = err { for l in std::io::BufReader::new(e).lines().map_while(Result::ok) { let _ = app2.emit("tool-install", json!({"line": l})); } }
+        });
+        if let Some(o) = child.stdout.take() {
+            for l in std::io::BufReader::new(o).lines().map_while(Result::ok) { emit(json!({"line": l})); }
+        }
+        let _ = t.join();
+        let code_ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        let st = tool_status(&tool);
+        emit(json!({"done": true, "ok": code_ok && st["found"] == true, "status": st}));
+    });
+    Ok(())
+}
+
+// ====================================================================== Infos pour un signalement de problème
+/// Système et version, sans aucune donnée personnelle (ni nom, ni chemin).
+pub fn sys_info() -> Value {
+    let os = std::env::consts::OS;
+    let version = if cfg!(windows) {
+        let q = |v: &str| quiet_cmd("reg").args(["query", r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "/v", v]).output().ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().find(|l| l.contains(v)).and_then(|l| l.split_whitespace().last().map(String::from)).unwrap_or_default()).unwrap_or_default();
+        let build: u32 = q("CurrentBuildNumber").parse().unwrap_or(0);
+        let name = if build >= 22000 { "Windows 11" } else { "Windows 10" };
+        format!("{name} {} (build {build})", q("DisplayVersion"))
+    } else if cfg!(target_os = "macos") {
+        quiet_cmd("sw_vers").arg("-productVersion").output().ok().map(|o| format!("macOS {}", String::from_utf8_lossy(&o.stdout).trim())).unwrap_or_else(|| "macOS".into())
+    } else {
+        std::fs::read_to_string("/etc/os-release").ok().and_then(|t| t.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| l[12..].trim_matches('"').to_string())).unwrap_or_else(|| "Linux".into())
+    };
+    json!({"os": os, "version": version, "arch": std::env::consts::ARCH})
 }

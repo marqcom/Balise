@@ -1,37 +1,33 @@
-**Balise 4.2.1**
+**Balise 4.3.0**
 
-- **New chat view for AI sessions.** Conversations now look like a modern chat instead of a terminal. You can:
-  - pick the mode (ask before acting, plan, auto-edit), allow or refuse each action, and answer the AI's questions in one click;
-  - see each reply's modified files, with an **Undo these changes** button;
-  - see the context gauge with a **Summarize** button;
-  - drop or paste images;
-  - get code with syntax highlighting, and diagrams and images shown right in the conversation;
-  - use Ctrl/⌘+F to search.
-
-  Prefer the terminal? Switch in Settings › Terminal and preview.
-- **Redesigned project page.** Folder, Git, machines and activity sit at the top. Sub-projects appear as cards with their progress. Your project notes are shown in large, readable text, and Obsidian `[[links]]` become clickable tags.
-- Fixed: diagrams in the preview panel were drawn black with no text.
-- Security: diagrams drawn by the AI are now cleaned before being displayed, as an extra safeguard.
-- macOS: the Windows-style window buttons no longer appear, and the logo no longer sits under the native window buttons.
-- Linux: "Launch at startup" now works with the AppImage on systems without FUSE 2.
-- Updated components: terminal (xterm.js 6), Markdown (marked 18), file walking (walkdir 3, more robust when files move during a backup or an export).
+- **Choose your AI from the first launch.** A welcome screen presents every connection side by side: subscription, API keys (DeepSeek, OpenRouter, Kimi, GLM…), Ollama, Codex, Gemini CLI, Mistral Vibe, OpenCode… If the tool a connection needs is missing, Balise offers to install it for you (official installer, no administrator rights).
+- **"Allow everything" mode in the chat.** The AI can finish its task without asking for permission. A warning is shown the first time, and the mode is remembered.
+- **AI requests appear above the input box**, with shortcuts: **Enter** to allow, **Ctrl+Enter** to always allow, **Esc** to refuse, **1–9** to pick an answer.
+- **Notifications in Balise's colors** when a long task finishes or the AI is waiting for you. Click one to go back to the right conversation.
+- **Switch model mid-conversation**, or start a session with another connection, from the bottom of the chat.
+- **Git in one click** on the project page: "Save and send", "Send N versions", "Get N updates", with clear error messages.
+- **Full list of previews**, with search, when the AI has generated many of them.
+- **Copy from the chat**: select text with the mouse, Ctrl+C, and right-click (Copy, Copy the whole message, Select all).
+- **Report a problem** (account menu, Settings, command palette): opens a pre-filled GitHub issue with the useful technical details, and no personal data.
+- Fixed: "Show in folder" opened "Documents" when the path contained a space.
+- Fixed: the chat input box did not grow with long messages.
+- Fixed: a burst of generated documents covered the screen with notifications. They are now grouped, with at most 4 on screen.
+- Fixed: the Stop button was hard to read in dark mode.
 
 ---
 
-- **Nouvelle vue chat pour les sessions IA.** Les conversations ressemblent à une messagerie moderne au lieu d'un terminal. Tu peux :
-  - choisir le mode (demander avant d'agir, plan, modifications auto), autoriser ou refuser chaque action, et répondre aux questions de l'IA en un clic ;
-  - voir les fichiers modifiés par chaque réponse, avec un bouton **Annuler ces changements** ;
-  - suivre la jauge de contexte, avec un bouton **Résumer** ;
-  - glisser ou coller des images ;
-  - lire le code coloré, et voir les schémas et les images directement dans la conversation ;
-  - chercher avec Ctrl/⌘+F.
-
-  Tu préfères le terminal ? Change-le dans Réglages › Terminal et aperçu.
-- **Page projet repensée.** Dossier, Git, machines et activité sont en haut. Les sous-projets s'affichent en cartes avec leur avancement. Les notes du projet sont en grand et lisibles, et les liens Obsidian `[[…]]` deviennent des étiquettes cliquables.
-- Corrigé : les schémas du panneau d'aperçu s'affichaient en noir, sans texte.
-- Sécurité : les schémas dessinés par l'IA sont désormais nettoyés avant d'être affichés, par précaution.
-- macOS : les boutons de fenêtre façon Windows n'apparaissent plus, et le logo ne passe plus sous les pastilles de la fenêtre.
-- Linux : « Lancer au démarrage » fonctionne avec l'AppImage sur les systèmes sans FUSE 2.
-- Composants mis à jour : terminal (xterm.js 6), Markdown (marked 18), parcours de fichiers (walkdir 3, plus robuste si des fichiers bougent pendant une sauvegarde ou un export).
+- **Choisis ton IA dès le premier lancement.** Un écran d'accueil présente toutes les connexions côte à côte : abonnement, clés API (DeepSeek, OpenRouter, Kimi, GLM…), Ollama, Codex, Gemini CLI, Mistral Vibe, OpenCode… Si l'outil nécessaire à une connexion manque, Balise propose de l'installer pour toi (installateur officiel, sans droits administrateur).
+- **Mode « Tout autoriser » dans le chat.** L'IA peut aller au bout de sa tâche sans demander d'autorisation. Un avertissement s'affiche la première fois, et le mode est retenu.
+- **Les demandes de l'IA s'affichent au-dessus de la zone de saisie**, avec des raccourcis : **Entrée** pour autoriser, **Ctrl+Entrée** pour toujours autoriser, **Échap** pour refuser, **1 à 9** pour choisir une réponse.
+- **Notifications aux couleurs de Balise** quand une longue tâche se termine ou que l'IA attend ta réponse. Un clic ramène sur la bonne conversation.
+- **Change de modèle en pleine conversation**, ou ouvre une session avec une autre connexion, depuis le bas du chat.
+- **Git en un clic** sur la page du projet : « Enregistrer et envoyer », « Envoyer N versions », « Récupérer N nouveautés », avec des messages d'erreur clairs.
+- **Liste complète des aperçus**, avec une recherche, quand l'IA en a généré beaucoup.
+- **Copie depuis le chat** : sélection à la souris, Ctrl+C, et clic droit (Copier, Copier tout le message, Tout sélectionner).
+- **Signaler un problème** (menu du compte, Réglages, palette de commandes) : ouvre un ticket GitHub déjà rempli avec les infos techniques utiles, sans aucune donnée personnelle.
+- Corrigé : « Afficher dans le dossier » ouvrait « Documents » quand le chemin contenait un espace.
+- Corrigé : la zone de saisie du chat ne s'agrandissait pas pour les longs messages.
+- Corrigé : une rafale de documents générés couvrait l'écran de notifications. Elles sont maintenant regroupées, 4 au maximum à l'écran.
+- Corrigé : le bouton Arrêter était peu lisible en mode sombre.
 
 Install or update: see the README (one command on macOS, Windows and Linux). Already installed? Balise offers the update by itself.

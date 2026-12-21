@@ -14,10 +14,12 @@ function useChat(kind, provider, opts = {}) {
 /** Modes de travail : [icône, libellé, explication]. */
 const CH_MODES = {
   default: ['shield', 'Demande avant d’agir', 'L’IA te demande l’autorisation avant de modifier un fichier ou de lancer une commande.'],
+  acceptEdits: ['check', 'Modifications acceptées', 'L’IA modifie les fichiers sans demander, mais demande avant chaque commande (installer, lancer, supprimer…).'],
+  bypassPermissions: ['bolt', 'Tout autoriser', 'Aucune demande : l’IA va jusqu’au bout de sa tâche sans s’arrêter.'],
   plan: ['board', 'Planifier d’abord', 'L’IA étudie et te propose un plan, sans rien modifier tant que tu ne l’as pas approuvé.'],
-  acceptEdits: ['check', 'Modifications acceptées', 'L’IA modifie les fichiers sans demander. Elle demande toujours avant de lancer une commande.'],
-  bypassPermissions: ['alert', 'Sans confirmation', 'L’IA agit sans rien demander.'],
 };
+/** Modes retenus pour les nouvelles sessions (le mode « plan » ne l'est pas : il sert ponctuellement). */
+const CH_KEEP = ['default', 'acceptEdits', 'bypassPermissions'];
 /** Suggestions de l'écran d'accueil : [icône, libellé, demande, à compléter par l'utilisateur]. */
 const CH_SUGG = [
   ['book', 'Explique-moi ce projet', 'Explique-moi ce projet : à quoi il sert, comment il est organisé, et par où commencer.'],
@@ -112,6 +114,7 @@ class ChatView {
       <div class="ch-find hidden"><span class="fi">${svg('search')}</span><input placeholder="${tr('Rechercher dans la conversation')}"><span class="n"></span><button data-d="-1" data-tip="${tr('Précédent')}">${svg('chev')}</button><button data-d="1" data-tip="${tr('Suivant')}">${svg('chev')}</button><button data-d="0" data-tip="${tr('Fermer')}">${svg('x')}</button></div>
       <div class="ch-scroll"><div class="ch-list"></div><div class="ch-typing hidden"><i></i><i></i><i></i></div></div>
       <div class="ch-compose">
+        <div class="ch-dock hidden"></div>
         <div class="ch-imgs"></div>
         <div class="ch-slash hidden"></div>
         <div class="ch-box">
@@ -142,7 +145,8 @@ class ChatView {
     this.modeBtn = pane.querySelector('.ch-mode'); this.modeBtn.onclick = () => this.modeMenu();
     this.ctxEl = pane.querySelector('.ch-ctx'); this.compactBtn = pane.querySelector('.ch-compact');
     this.compactBtn.onclick = () => this.send('/compact');
-    this.mode = 'default'; this.paintMode();
+    this.dockEl = pane.querySelector('.ch-dock'); this.pend = [];
+    this.mode = !tab.agent && CH_KEEP.includes(S.settings.chat_mode) ? S.settings.chat_mode : 'default'; this.paintMode();
     this.turn = 0; this.turnFiles = new Map(); this.editPending = new Map();
     this.setupFind();
     if (!this.tab.resumeHistory) this.welcome();
@@ -160,7 +164,7 @@ class ChatView {
     }));
   }
   focus() { this.ta.focus(); }
-  grow() { this.ta.style.height = 'auto'; this.ta.style.height = Math.min(this.ta.scrollHeight, 240) + 'px'; }
+  grow() { const ta = this.ta; ta.style.height = 'auto'; const max = parseFloat(getComputedStyle(ta).maxHeight) || 240; ta.style.height = Math.min(ta.scrollHeight + 1, max) + 'px'; ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden'; }
   nearBottom() { const s = this.scroll; return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
   stick(force) { if (force || this.wasNear) requestAnimationFrame(() => { this.scroll.scrollTop = this.scroll.scrollHeight; }); }
   add(node, force) { this.wasNear = this.nearBottom(); this.list.querySelector('.ch-hello')?.remove(); this.list.append(node); this.stick(force); return node; }
@@ -184,6 +188,7 @@ class ChatView {
       if ((e.key === 'Enter' || e.key === 'Tab') && items[i]) { e.preventDefault(); items[i].click(); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.slashBox.classList.add('hidden'); return; }
     }
+    if (this.pend.length && this.dockKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); return; }
     if (e.key === 'Escape' && this.tab.busy) { e.preventDefault(); e.stopPropagation(); this.stop(); }
   }
@@ -267,8 +272,20 @@ class ChatView {
     this.modeBtn.dataset.tip = tr(m[2]);
   }
   modeMenu() {
-    showMenu(this.modeBtn, Object.entries(CH_MODES).filter(([k]) => k !== 'bypassPermissions' || this.mode === k)
-      .map(([k, [icon, label]]) => ({ icon, text: tr(label), on: k === this.mode, run: () => this.setMode(k) })));
+    showMenu(this.modeBtn, [{ label: tr('Mode de travail · retenu pour les prochaines sessions') },
+      ...Object.entries(CH_MODES).map(([k, [icon, label, sub]]) => ({ icon, text: tr(label), sub: tr(sub), on: k === this.mode, run: () => this.chooseMode(k) }))]);
+  }
+  /** Choix de l'utilisateur : avertissement la première fois pour « Tout autoriser », puis mémorisé. */
+  async chooseMode(k) {
+    if (k === 'bypassPermissions' && !S.settings.chat_bypass_ok) {
+      const ok = await confirmBox(tr('Tout autoriser ?'), tr('L’IA pourra modifier, créer ou supprimer des fichiers et lancer n’importe quelle commande sans te demander, jusqu’au bout de sa tâche. À réserver aux projets sauvegardés (Git ou sauvegarde Balise). Tu peux revenir à un mode plus prudent à tout moment.'), tr('Tout autoriser'), true);
+      if (!ok) return false;
+      S.settings.chat_bypass_ok = true;
+    }
+    if (CH_KEEP.includes(k)) S.settings.chat_mode = k;
+    invoke('save_settings', { settings: S.settings }).catch(() => {});
+    await this.setMode(k);
+    return true;
   }
   async setMode(mode) {
     const prev = this.mode; this.mode = mode; this.paintMode();
@@ -276,6 +293,16 @@ class ChatView {
     try {
       await invoke('chat_control', { id: this.tab.id, msg: { type: 'control_request', request_id: 'mode-' + Date.now(), request: { subtype: 'set_permission_mode', mode } } });
     } catch (e) { this.mode = prev; this.paintMode(); toast(String(e), 'err'); }
+  }
+
+  /** Change de modèle sans quitter la conversation (control_request set_model de Claude Code). */
+  async setModel(model) {
+    if (!this.tab.id || !this.tab.alive) { toast(tr('La session n’est pas encore prête.'), 'err'); return; }
+    try {
+      await invoke('chat_control', { id: this.tab.id, msg: { type: 'control_request', request_id: 'model-' + Date.now(), request: { subtype: 'set_model', model } } });
+      this.model = model; renderTermFoot(this.tab);
+      toast(tr('Modèle : {m}', { m: prettyModel(model) }), 'ok');
+    } catch (e) { toast(String(e?.message || e), 'err'); }
   }
 
   /* ---------- mémoire de la conversation ---------- */
@@ -334,6 +361,7 @@ class ChatView {
   async stop() {
     if (!this.tab.id) return;
     this.stopping = true;
+    this.clearAsks(tr('Annulé'));
     await invoke('chat_control', { id: this.tab.id, msg: { type: 'control_request', request_id: 'stop-' + Date.now(), request: { subtype: 'interrupt' } } }).catch(() => {});
   }
 
@@ -395,6 +423,7 @@ class ChatView {
       case 'assistant': return this.onAssistant(ev);
       case 'user': return this.onUser(ev);
       case 'control_request': return this.onControl(ev);
+      case 'control_cancel_request': return this.dropAsk((x) => x.reqId === ev.request_id, tr('Annulé'));
       case 'result': return this.onResult(ev);
       case 'rate_limit_event': {
         const r = ev.rate_limit_info || {};
@@ -467,7 +496,8 @@ class ChatView {
       const edited = this.editPending.get(b.tool_use_id);
       if (edited) { this.editPending.delete(b.tool_use_id); if (!b.is_error && !this.replaying) this.turnFiles.set(edited, true); }
       const card = this.tools.get(b.tool_use_id);
-      if (card) { card.done = true; card.err = !!b.is_error; card.result = b.content; this.paintTool(card); card.el.querySelector('.ch-perm')?.remove(); }
+      if (card) { card.done = true; card.err = !!b.is_error; card.result = b.content; this.paintTool(card); }
+      this.dropAsk((x) => x.toolId === b.tool_use_id);
     }
     if (this.tab.taskId && c.some((b) => b.type === 'tool_result')) clearTimeout(this.taskT), (this.taskT = setTimeout(() => reloadTasks().then(refreshTaskViews), 800));
   }
@@ -496,13 +526,16 @@ class ChatView {
     const hidden = !document.hasFocus() || currentTab() !== t || S.view !== 'work';
     if (long && hidden && S.settings.notify !== false) {
       const p = ctxOf(t.projectId);
-      toast(tr('{ai} a terminé dans « {name} »', { ai: t.provider?.name || tr('L’IA'), name: p?.name }), 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      const msg = t.agent ? tr('{ai} a terminé dans « {name} »', { ai: t.agent.name, name: p?.name }) : tr('Tâche terminée dans « {name} »', { name: p?.name });
+      toast(msg, 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      osNotify({ kind: 'done', title: t.agent ? tr('{ai} a terminé', { ai: t.agent.name }) : tr('Tâche terminée'), excerpt: [...this.list.querySelectorAll('.ch-md')].pop()?.innerText || '', tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
     if (t.taskId) reloadTasks().then(refreshTaskViews);
   }
   onExit({ code, stderr }) {
     const t = this.tab; t.alive = false; this.setBusy(false);
+    this.clearAsks(tr('Annulé'));
     const err = String(stderr || '').trim();
     if (!this.gotResult && err) this.note(err.split('\n').slice(-6).join('\n'), 'err');
     const n = this.add(el(`<div class="ch-end"><span>${code ? tr('Session terminée (code {code}).', { code }) : tr('Session terminée.')}</span></div>`));
@@ -570,83 +603,170 @@ class ChatView {
     const r = ev.request || {};
     if (r.subtype !== 'can_use_tool') return;
     const input = r.input || {};
-    const card = this.toolCard(r.tool_use_id || 'perm-' + ev.request_id, r.tool_name, input);
-    card.el.open = true;
-    if (r.tool_name === 'AskUserQuestion') return this.askQuestion(ev.request_id, input, card);
-    if (r.tool_name === 'ExitPlanMode') return this.askPlan(ev.request_id, input, card);
+    const toolId = r.tool_use_id || 'perm-' + ev.request_id;
+    const card = this.toolCard(toolId, r.tool_name, input);
+    const base = { reqId: ev.request_id, toolId, card };
+    if (r.tool_name === 'AskUserQuestion') return this.askQuestion(base, input);
+    if (r.tool_name === 'ExitPlanMode') return this.askPlan(base, input);
     const h = chToolHead(r.tool_name, input, this.p?.path);
+    const detail = r.tool_name === 'Bash' ? String(input.command || '') : h.target;
     const sugg = Array.isArray(r.permission_suggestions) && r.permission_suggestions.length ? r.permission_suggestions : null;
-    const box = el(`<div class="ch-perm"><div class="pq">${svg('shield')}<span>${tr('L’IA demande l’autorisation : {what}', { what: `<b>${esc(h.verb)}</b> ${esc(h.target)}` })}</span></div>
-      <div class="pa"><button class="btn pri sm" data-a="yes">${tr('Autoriser')}</button>${sugg ? `<button class="btn soft sm" data-a="always">${tr('Toujours autoriser pour cette session')}</button>` : ''}<button class="btn soft sm" data-a="no">${tr('Refuser')}</button></div></div>`);
-    card.el.querySelector('.tb').before(box);
-    this.wasNear = true; this.stick();
+    const mod = IS_MAC ? '⌘' : 'Ctrl';
+    const desc = r.tool_name === 'Bash' && input.description ? String(input.description) : '';
+    const box = el(`<div class="ch-perm"><div class="pq">${svg('shield')}<span>${tr('L’IA demande ton accord')} · <b>${esc(h.verb)}</b>${desc ? `<span class="dsc"> — ${esc(desc)}</span>` : ''}</span><span class="cnt"></span></div>
+      ${detail ? `<pre class="pd">${esc(detail)}</pre>` : ''}
+      <div class="pa"><button class="btn pri sm" data-a="yes">${tr('Autoriser')}<kbd>↵</kbd></button>${sugg ? `<button class="btn soft sm" data-a="always">${tr('Toujours pour cette session')}<kbd>${mod}+↵</kbd></button>` : ''}<button class="btn soft sm" data-a="no">${tr('Refuser')}<kbd>${tr('Échap')}</kbd></button>
+        <span class="grow"></span>${this.mode !== 'bypassPermissions' ? `<button class="btn ghost sm" data-a="all" data-tip="${tr('Plus aucune demande dans cette session : l’IA va jusqu’au bout de sa tâche.')}">${ico('bolt')}${tr('Tout autoriser')}</button>` : ''}</div>
+      <div class="ph">${tr('Pour refuser en expliquant quoi faire à la place, écris-le dans la zone de saisie puis appuie sur Échap.')}</div></div>`);
+    const item = { ...base, kind: 'perm', box };
+    item.yes = async (always = false) => {
+      this.doneAsk(item, 'check', always ? tr('Autorisé pour cette session') : tr('Autorisé'));
+      await this.reply(item.reqId, { behavior: 'allow', updatedInput: input, ...(always && sugg ? { updatedPermissions: sugg } : {}) });
+    };
+    item.always = () => item.yes(true);
+    item.no = async () => {
+      const why = this.takeText();
+      this.doneAsk(item, 'x', tr('Refusé'));
+      await this.reply(item.reqId, { behavior: 'deny', message: why || tr('L’utilisateur a refusé cette action.') });
+    };
+    box.querySelector('[data-a=yes]').onclick = () => item.yes();
+    box.querySelector('[data-a=always]')?.addEventListener('click', () => item.always());
+    box.querySelector('[data-a=no]').onclick = () => item.no();
+    box.querySelector('[data-a=all]')?.addEventListener('click', async () => {
+      if (!(await this.chooseMode('bypassPermissions'))) return;
+      for (const x of this.pend.filter((y) => y.kind === 'perm')) x.yes();
+    });
+    this.pushAsk(item);
+  }
+  /* ---------- demandes en attente : affichées au-dessus de la zone de saisie, une à la fois ---------- */
+  pushAsk(item) {
+    item.wait = el(`<div class="ch-wait">${svg('clock')}<span>${tr('En attente de ta réponse, juste au-dessus de la zone de saisie')}</span></div>`);
+    item.card?.el.after(item.wait);
+    this.pend.push(item);
+    this.paintDock();
     this.bell();
-    box.querySelectorAll('button').forEach((b) => (b.onclick = async () => {
-      const a = b.dataset.a;
-      if (a === 'no') {
-        const why = await promptBox(tr('Refuser'), '', tr('Dis à l’IA quoi faire à la place (facultatif).'));
-        if (why === null) return;
-        await this.reply(ev.request_id, { behavior: 'deny', message: why ? why : tr('L’utilisateur a refusé cette action.') });
-        box.innerHTML = `<div class="pq dim">${svg('x')}<span>${tr('Refusé')}</span></div>`;
-      } else {
-        await this.reply(ev.request_id, { behavior: 'allow', updatedInput: input, ...(a === 'always' ? { updatedPermissions: sugg } : {}) });
-        box.innerHTML = `<div class="pq dim">${svg('check')}<span>${a === 'always' ? tr('Autorisé pour cette session') : tr('Autorisé')}</span></div>`;
-      }
-    }));
+    const a = document.activeElement;
+    if (this.pane.offsetParent && (!a || a === document.body || a === this.ta)) this.ta.focus();
+  }
+  doneAsk(item, icon, text) {
+    if (item.wait) { item.wait.className = 'ch-wait dim'; item.wait.innerHTML = `${svg(icon)}<span>${esc(text)}</span>`; }
+    this.pend = this.pend.filter((x) => x !== item);
+    this.paintDock();
+  }
+  dropAsk(match, text) {
+    for (const x of this.pend.filter(match)) { if (text) this.doneAsk(x, 'x', text); else { x.wait?.remove(); this.pend = this.pend.filter((y) => y !== x); } }
+    this.paintDock();
+  }
+  clearAsks(text) { this.dropAsk(() => true, text); }
+  paintDock() {
+    const cur = this.pend[0];
+    this.dockEl.classList.toggle('hidden', !cur);
+    if (!cur) { this.dockEl.replaceChildren(); return; }
+    if (this.dockEl.firstChild !== cur.box) this.dockEl.replaceChildren(cur.box);
+    const cnt = cur.box.querySelector('.cnt');
+    if (cnt) cnt.textContent = this.pend.length > 1 ? tr('{i} sur {n}', { i: 1, n: this.pend.length }) : '';
+  }
+  /** Texte tapé dans la zone de saisie, transmis avec un refus (puis effacé). */
+  takeText() {
+    const t = this.ta.value.trim();
+    if (t) { this.ta.value = ''; this.grow(); this.setBusy(this.tab.busy); }
+    return t;
+  }
+  /** Raccourcis de la demande affichée : Entrée = oui, Ctrl/⌘+Entrée = toujours, Échap = non, 1-9 = choix. */
+  dockKey(e) {
+    const cur = this.pend[0];
+    if (!cur || e.isComposing) return false;
+    const empty = !this.ta.value.trim();
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cur.no(); return true; }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); (cur.always || cur.yes)(); return true; }
+      if (empty) { e.preventDefault(); cur.yes(); return true; }
+      if (cur.answerText) { e.preventDefault(); cur.answerText(this.takeText()); return true; }
+      return false;
+    }
+    if (cur.pick && empty && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); cur.pick(+e.key - 1); return true; }
+    return false;
   }
   bell() {
     const t = this.tab;
     if (!document.hasFocus() || currentTab() !== t || S.view !== 'work') {
       const p = ctxOf(t.projectId);
-      toast(tr('L’IA attend ta réponse dans « {name} »', { name: p?.name || '' }), 'info', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      const msg = tr('L’IA attend ta réponse dans « {name} »', { name: p?.name || '' });
+      toast(msg, 'info', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      osNotify({ kind: 'wait', title: tr('L’IA attend ta réponse'), excerpt: this.pend[0]?.summary || this.dockEl?.querySelector('.ph, .pd, .dsc')?.innerText || '', tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
   }
-  askQuestion(reqId, input, card) {
+  askQuestion(base, input) {
     const qs = input.questions || [];
-    const answers = {};
-    const box = el(`<div class="ch-ask">${qs.map((q, qi) => `<div class="aq" data-q="${qi}"><b>${esc(q.question || '')}</b>
-      <div class="ao">${(q.options || []).map((o, oi) => `<button class="opt" data-o="${oi}"><span>${esc(o.label)}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}</button>`).join('')}</div>
+    const box = el(`<div class="ch-ask"><div class="pq">${svg('info')}<span>${tr('L’IA te pose une question')}</span><span class="cnt"></span></div>${qs.map((q, qi) => `<div class="aq" data-q="${qi}"><b>${esc(q.question || '')}</b>
+      <div class="ao">${(q.options || []).map((o, oi) => `<button class="opt" data-o="${oi}"><span>${qs.length === 1 && oi < 9 ? `<kbd>${oi + 1}</kbd>` : ''}${esc(o.label)}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}</button>`).join('')}</div>
       <input class="inp sm" placeholder="${tr('Autre réponse…')}"></div>`).join('')}
-      <div class="pa"><button class="btn pri sm" data-a="send">${tr('Répondre')}</button><button class="btn soft sm" data-a="skip">${tr('Ignorer')}</button></div></div>`);
-    card.el.querySelector('.tb').before(box);
-    this.wasNear = true; this.stick(); this.bell();
-    box.querySelectorAll('.aq').forEach((aq) => {
-      const q = qs[+aq.dataset.q];
-      aq.querySelectorAll('.opt').forEach((b) => (b.onclick = () => {
-        if (!q.multiSelect) aq.querySelectorAll('.opt').forEach((x) => x.classList.remove('on'));
-        b.classList.toggle('on');
-      }));
-    });
-    box.querySelector('[data-a=send]').onclick = async () => {
-      box.querySelectorAll('.aq').forEach((aq) => {
+      <div class="pa"><button class="btn pri sm" data-a="send">${tr('Répondre')}<kbd>↵</kbd></button><button class="btn soft sm" data-a="skip">${tr('Ignorer')}<kbd>${tr('Échap')}</kbd></button></div></div>`);
+    const item = { ...base, kind: 'ask', box };
+    const collect = (extra) => {
+      const answers = {};
+      box.querySelectorAll('.aq').forEach((aq, i) => {
         const q = qs[+aq.dataset.q];
         const picked = [...aq.querySelectorAll('.opt.on')].map((b) => q.options[+b.dataset.o].label);
-        const other = aq.querySelector('input').value.trim();
+        const other = (i === 0 && extra) || aq.querySelector('input').value.trim();
         if (other) picked.push(other);
         if (picked.length) answers[q.question] = picked.join(', ');
       });
-      await this.reply(reqId, { behavior: 'allow', updatedInput: { ...input, answers } });
-      box.innerHTML = `<div class="pq dim">${svg('check')}<span>${esc(Object.values(answers).join(' · ') || tr('Répondu'))}</span></div>`;
+      return answers;
     };
-    box.querySelector('[data-a=skip]').onclick = async () => {
-      await this.reply(reqId, { behavior: 'deny', message: tr('L’utilisateur préfère ne pas répondre ; continue avec ton meilleur choix.') });
-      box.innerHTML = `<div class="pq dim">${svg('x')}<span>${tr('Question ignorée')}</span></div>`;
+    const send = async (extra) => {
+      const answers = collect(extra);
+      if (!Object.keys(answers).length) { box.querySelector('.ao')?.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }], 180); return; }
+      this.doneAsk(item, 'check', Object.values(answers).join(' · '));
+      await this.reply(item.reqId, { behavior: 'allow', updatedInput: { ...input, answers } });
     };
+    item.yes = () => send();
+    item.answerText = (txt) => send(txt);
+    item.no = async () => {
+      this.doneAsk(item, 'x', tr('Question ignorée'));
+      await this.reply(item.reqId, { behavior: 'deny', message: tr('L’utilisateur préfère ne pas répondre ; continue avec ton meilleur choix.') });
+    };
+    // Une seule question à choix unique : le chiffre répond directement.
+    item.pick = (i) => {
+      const aq = box.querySelector('.aq'); const b = aq?.querySelectorAll('.opt')[i];
+      if (!b) return;
+      b.click();
+      if (qs.length === 1 && !qs[0].multiSelect) send();
+    };
+    box.querySelectorAll('.aq').forEach((aq) => {
+      const q = qs[+aq.dataset.q];
+      aq.querySelectorAll('.opt').forEach((b) => (b.onclick = () => {
+        if (!q.multiSelect) aq.querySelectorAll('.opt').forEach((x) => x !== b && x.classList.remove('on'));
+        b.classList.toggle('on');
+      }));
+      aq.querySelector('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); item.no(); } });
+    });
+    box.querySelector('[data-a=send]').onclick = () => send();
+    box.querySelector('[data-a=skip]').onclick = () => item.no();
+    this.pushAsk(item);
   }
-  askPlan(reqId, input, card) {
-    const box = el(`<div class="ch-plan"><div class="md">${mdSafe(input.plan || '')}</div>
-      <div class="pa"><button class="btn pri sm" data-a="ok">${tr('Approuver le plan')}</button><button class="btn soft sm" data-a="no">${tr('Continuer à planifier')}</button></div></div>`);
-    card.el.querySelector('.tb').before(box);
-    card.el.querySelector('.tb').innerHTML = '';
-    this.wasNear = true; this.stick(); this.bell();
-    box.querySelector('[data-a=ok]').onclick = async () => { await this.reply(reqId, { behavior: 'allow', updatedInput: input }); if (this.mode === 'plan') { this.mode = 'default'; this.paintMode(); } box.querySelector('.pa').innerHTML = `<div class="pq dim">${svg('check')}<span>${tr('Plan approuvé')}</span></div>`; };
-    box.querySelector('[data-a=no]').onclick = async () => {
-      const why = await promptBox(tr('Continuer à planifier'), '', tr('Qu’est-ce qui doit changer dans le plan ?'));
-      if (why === null) return;
-      await this.reply(reqId, { behavior: 'deny', message: why || tr('L’utilisateur veut affiner le plan avant de commencer.') });
-      box.querySelector('.pa').innerHTML = `<div class="pq dim">${svg('edit')}<span>${tr('Plan à revoir')}</span></div>`;
+  askPlan(base, input) {
+    const box = el(`<div class="ch-plan"><div class="pq">${svg('board')}<span>${tr('L’IA propose un plan')}</span><span class="cnt"></span></div><div class="md">${mdSafe(input.plan || '')}</div>
+      <div class="pa"><button class="btn pri sm" data-a="ok">${tr('Approuver le plan')}<kbd>↵</kbd></button><button class="btn soft sm" data-a="no">${tr('Continuer à planifier')}<kbd>${tr('Échap')}</kbd></button></div>
+      <div class="ph">${tr('Pour demander des changements, écris-les dans la zone de saisie puis appuie sur Échap.')}</div></div>`);
+    base.card.el.querySelector('.tb').innerHTML = `<div class="md">${mdSafe(input.plan || '')}</div>`;
+    const item = { ...base, kind: 'plan', box };
+    item.yes = async () => {
+      this.doneAsk(item, 'check', tr('Plan approuvé'));
+      await this.reply(item.reqId, { behavior: 'allow', updatedInput: input });
+      // Après le plan, on reprend le mode de travail habituel de l'utilisateur.
+      const next = CH_KEEP.includes(S.settings.chat_mode) ? S.settings.chat_mode : 'default';
+      if (next !== 'default') this.setMode(next); else if (this.mode === 'plan') { this.mode = 'default'; this.paintMode(); }
     };
+    item.no = async () => {
+      const why = this.takeText();
+      this.doneAsk(item, 'edit', tr('Plan à revoir'));
+      await this.reply(item.reqId, { behavior: 'deny', message: why || tr('L’utilisateur veut affiner le plan avant de commencer.') });
+    };
+    box.querySelector('[data-a=ok]').onclick = () => item.yes();
+    box.querySelector('[data-a=no]').onclick = () => item.no();
+    this.pushAsk(item);
   }
 
   /* ---------- reprise : conversation existante ---------- */
@@ -781,10 +901,13 @@ async function openChatTab(p, kind, opts, agent, provider, title) {
   if (opts.resume) await view.loadHistory(opts.resume);
   let r;
   try {
-    r = await invoke('chat_spawn', { req: { project_id: p.id, kind, resume: opts.resume || null, cols: 120, rows: 40, agent_id: agent?.id || null, provider_id: opts.providerId || null, task_id: opts.taskId || null } });
+    r = await invoke('chat_spawn', { req: { project_id: p.id, kind, resume: opts.resume || null, cols: 120, rows: 40, agent_id: agent?.id || null, provider_id: opts.providerId || null, task_id: opts.taskId || null, mode: agent ? null : view.mode } });
   } catch (e) {
     if (String(e) === 'chat-unsupported') { closeTab(tab, true); return openTab(kind, { ...opts, view: 'terminal' }); }
-    view.note(tr('Impossible de démarrer : {err}', { err: e }), 'err');
+    const prov = tab.provider || activeProvider(); const cmd = toolOf(prov);
+    const st = cmd ? await invoke('tool_status', { cmd }).catch(() => null) : null;
+    if (st && !st.found) { view.note(tr('L’outil « {tool} » n’est pas installé sur cet ordinateur.', { tool: AI_TOOLS[toolKey(cmd)]?.name || cmd }), 'err'); ensureTool(prov, st); }
+    else view.note(tr('Impossible de démarrer : {err}', { err: e }), 'err');
     tab.alive = false; renderTabs();
     return;
   }
@@ -820,3 +943,29 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault(); e.stopPropagation();
   t.chat.openFind();
 }, true);
+
+/* Raccourcis des demandes de l'IA (Entrée, Échap, Ctrl/⌘+Entrée, 1-9), même quand le curseur n'est pas dans la zone de saisie. */
+document.addEventListener('keydown', (e) => {
+  const v = currentTab()?.chat;
+  if (!v || !v.pend.length || S.view !== 'work' || !v.pane.offsetParent) return;
+  if ($('#menu').classList.contains('show') || $('#layer').children.length) return;
+  const t = e.target;
+  if (t === v.ta || (t instanceof Element && t.closest('input, textarea, select, [contenteditable]'))) return;
+  v.dockKey(e);
+});
+
+/* Clic droit dans la conversation : copier la sélection ou le message entier. */
+document.addEventListener('contextmenu', (e) => {
+  const sc = e.target instanceof Element && e.target.closest('.ch-scroll');
+  if (!sc || e.target.closest('a, button')) return;
+  e.preventDefault();
+  const sel = String(getSelection() || '');
+  const msg = e.target.closest('.ch-msg');
+  const msgText = msg && (msg.querySelector('.ch-md, .ch-txt')?.innerText || msg.innerText || '').trim();
+  const copy = (t) => { navigator.clipboard.writeText(t); toast(tr('Copié'), 'ok'); };
+  showMenu({ x: e.clientX, y: e.clientY }, [
+    sel.trim() && { icon: 'copy', text: tr('Copier'), k: IS_MAC ? '⌘C' : 'Ctrl+C', run: () => copy(sel) },
+    msgText && { icon: 'copy', text: tr('Copier tout le message'), run: () => copy(msgText) },
+    { icon: 'check', text: tr('Tout sélectionner'), run: () => { const r = document.createRange(); r.selectNodeContents(sc.querySelector('.ch-list') || sc); const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(r); } },
+  ]);
+});

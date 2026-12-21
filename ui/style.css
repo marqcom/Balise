@@ -286,8 +286,15 @@ a { color: var(--tint-ink); }
 .seg.inline button { flex: none; height: 28px; font-size: 13px; }
 .ipanel { display: none; flex: 1; min-height: 0; flex-direction: column; }
 .ipanel.on { display: flex; }
-.recents { display: flex; gap: 6px; overflow-x: auto; padding: 12px 12px 2px; scrollbar-width: none; flex: none; }
-.recents::-webkit-scrollbar { display: none; }
+.recents { display: flex; gap: 6px; overflow-x: auto; padding: 12px 12px 6px; flex: none; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.recents:hover { scrollbar-color: var(--line2) transparent; }
+.recents::-webkit-scrollbar { height: 6px; }
+.recents::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+.recents:hover::-webkit-scrollbar-thumb { background: var(--line2); }
+.recents .chip.all { position: sticky; left: 0; z-index: 1; color: var(--ink2); box-shadow: 8px 0 8px -4px var(--card); background: var(--soft); }
+.menu .msearch { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; position: sticky; top: -6px; background: var(--card); z-index: 1; }
+.menu .msearch input { flex: 1; border: 0; background: none; outline: none; font-size: 13.5px; padding: 4px 0; }
+.menu .msearch i svg { width: 15px; height: 15px; color: var(--mut); }
 .recents:empty { display: none; }
 .chip { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 10px; background: var(--soft); color: var(--mut); white-space: nowrap; font-size: 12.5px; font-weight: 500; transition: all .15s; max-width: 220px; }
 .chip span { overflow: hidden; text-overflow: ellipsis; }
@@ -1200,6 +1207,10 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .chat-pane.on { display: flex; }
 .chat-pane.drop { box-shadow: inset 0 0 0 2px var(--orange); border-radius: 18px; }
 .ch-scroll { flex: 1; min-height: 0; overflow-y: auto; scroll-behavior: auto; }
+/* Le texte du chat doit pouvoir être sélectionné et copié (le reste de l'interface ne l'est pas). */
+.ch-scroll { user-select: text; -webkit-user-select: text; cursor: auto; }
+.ch-scroll button, .ch-scroll .ch-av, .ch-scroll summary, .ch-scroll .cp { user-select: none; -webkit-user-select: none; }
+.ch-scroll ::selection { background: color-mix(in oklab, var(--orange), transparent 70%); }
 .ch-list { max-width: 840px; margin: 0 auto; padding: 30px 28px 8px; display: flex; flex-direction: column; gap: 20px; }
 .ch-hello { text-align: center; padding: 10vh 20px 0; color: var(--mut); }
 .ch-hello .mark { width: 54px; height: 54px; margin: 0 auto 16px; }
@@ -1282,14 +1293,15 @@ details.adv[open] > summary { margin-bottom: 10px; }
 .ch-compose { flex: none; width: 100%; max-width: 840px; margin: 0 auto; padding: 6px 28px 14px; position: relative; }
 .ch-box { display: flex; align-items: flex-end; gap: 8px; background: var(--app); border: 1px solid var(--line2); border-radius: 22px; padding: 8px 8px 8px 18px; box-shadow: 0 6px 24px rgba(15, 20, 40, .07); transition: border-color .15s, box-shadow .15s; }
 .ch-box:focus-within { border-color: color-mix(in oklab, var(--orange), transparent 45%); box-shadow: 0 0 0 4px color-mix(in oklab, var(--orange), transparent 88%), 0 6px 24px rgba(15, 20, 40, .07); }
-.ch-box textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink); font: inherit; font-size: 15px; line-height: 1.5; padding: 7px 0; max-height: 240px; }
+.ch-box textarea { flex: 1; border: 0; outline: 0; resize: none; background: transparent; color: var(--ink); font: inherit; font-size: 15px; line-height: 1.5; padding: 7px 0; max-height: min(45vh, 420px); }
 .ch-box textarea::placeholder { color: var(--dim); }
 .ch-act { display: flex; gap: 6px; align-items: center; }
 .ch-ib { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; color: var(--mut); }
 .ch-ib:hover { background: var(--hover); color: var(--ink); }
 .ch-ib svg, .ch-send svg { width: 17px; height: 17px; }
 .ch-send { width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--orange-hi), var(--orange)); box-shadow: 0 6px 16px color-mix(in oklab, var(--orange), transparent 65%); }
-.ch-send.stop { background: var(--ink); box-shadow: none; }
+.ch-send.stop { background: var(--soft); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); }
+.ch-send.stop:hover { background: var(--hover); color: var(--bad); }
 .ch-imgs { display: flex; gap: 8px; flex-wrap: wrap; }
 .ch-imgs:not(:empty) { margin-bottom: 8px; }
 .ch-thumb { position: relative; }
@@ -1310,7 +1322,7 @@ details.adv[open] > summary { margin-bottom: 10px; }
 
 /* ---------- chat : zone de saisie en deux étages ---------- */
 .ch-box { flex-direction: column; align-items: stretch; gap: 4px; padding: 10px 10px 8px 16px; }
-.ch-box textarea { padding: 4px 2px; min-height: 28px; }
+.ch-box textarea { padding: 4px 2px; min-height: 28px; flex: 0 0 auto; }
 .ch-row { display: flex; align-items: center; gap: 6px; }
 .ch-row .grow, .ch-recap .grow { flex: 1; }
 .ch-mode, .ch-compact { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 10px; font-size: 12.5px; font-weight: 600; color: var(--ink2); background: var(--soft); border: 1px solid var(--line); margin-left: -6px; }
@@ -1449,3 +1461,55 @@ img.ch-pic:not([src]) { width: 220px; height: 140px; animation: chPulse 1.2s eas
 
 .ova-below { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
 @media (max-width: 900px) { .ova-below { grid-template-columns: minmax(0, 1fr); } .ova-props { grid-template-columns: 110px minmax(0, 1fr); } }
+
+/* ===== vue chat : demandes de l'IA au-dessus de la zone de saisie ===== */
+.ch-dock { margin: 0 0 10px; animation: pop .16s var(--ease); }
+.ch-dock .ch-perm, .ch-dock .ch-ask, .ch-dock .ch-plan { margin: 0; background: color-mix(in oklab, var(--orange) 9%, var(--card)); border: 1px solid color-mix(in oklab, var(--orange), transparent 55%); box-shadow: var(--pop); }
+.ch-dock .pq { font-size: 14px; }
+.ch-dock .pq b { font-weight: 600; }
+.ch-dock .pq .dsc { color: var(--mut); }
+.ch-dock .cnt { margin-left: auto; font-size: 12px; color: var(--mut); }
+.ch-dock .pd { margin: 0; font: 12.5px/1.5 var(--mono); color: var(--ink); background: var(--soft); border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; max-height: 150px; overflow: auto; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.ch-dock .pa { align-items: center; }
+.ch-dock .pa .grow { flex: 1; }
+.ch-dock .btn kbd { margin-left: 8px; background: color-mix(in oklab, currentColor 14%, transparent); border-color: transparent; color: inherit; opacity: .85; }
+.ch-dock .opt kbd { margin-right: 7px; }
+.ch-dock .ph { font-size: 12px; color: var(--mut); }
+.ch-dock .ch-plan .md { max-height: 38vh; }
+.ch-wait { margin: 6px 4px 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--orange); }
+.ch-wait svg { width: 15px; height: 15px; flex: none; }
+.ch-wait.dim { color: var(--mut); }
+.menu .mi .t small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.35; color: var(--mut); white-space: normal; }
+.menu .mi:has(small) { align-items: flex-start; }
+.menu .mi:has(small) svg { margin-top: 2px; }
+
+/* Pied du chat : connexion et modèle cliquables */
+.tfoot .tfb { border-radius: 7px; padding: 2px 7px; margin: -2px -3px; cursor: pointer; transition: background .15s, color .15s; }
+.tfoot .tfb:hover { background: var(--hover); color: var(--ink); }
+.tfoot .tfb > svg:last-child { width: 11px; height: 11px; opacity: .6; }
+
+/* Installation de Claude Code */
+.ci-hero { display: flex; gap: 14px; align-items: flex-start; }
+.ci-hero p { margin: 0; line-height: 1.55; color: var(--ink2); }
+.ci-ic { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--orange-hi), var(--orange)); box-shadow: 0 6px 16px color-mix(in oklab, var(--orange), transparent 70%); }
+.ci-hero.ok .ci-ic { background: linear-gradient(135deg, #34d399, var(--ok)); box-shadow: none; }
+.ci-ic svg { width: 20px; height: 20px; }
+.ci-pts { list-style: none; padding: 0; margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.ci-pts li { display: flex; gap: 10px; align-items: center; color: var(--ink2); font-size: 13.5px; }
+.ci-pts svg { width: 16px; height: 16px; color: var(--mut); flex: none; }
+.ci-warn { display: flex; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); font-size: 13px; line-height: 1.5; }
+.ci-warn svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.ci-log { margin: 14px 0 0; max-height: 180px; overflow: auto; font: 11.5px/1.5 var(--mono); background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; color: var(--ink2); user-select: text; }
+.ci-note { display: flex; gap: 9px; margin: 12px 0 0; color: var(--mut); font-size: 13px; line-height: 1.5; }
+.ci-note svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+.ci-hero .pvi { flex: none; }
+/* Écran « Avec quelle IA veux-tu travailler ? » */
+.wel-intro { margin: 0 0 16px; color: var(--ink2); line-height: 1.55; }
+/* Signaler un problème */
+.rp-info { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
+.rp-info > b { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.rp-info > b svg { width: 15px; height: 15px; color: var(--ok); }
+.rp-info small { display: block; color: var(--mut); margin: 2px 0 8px 22px; font-size: 12px; }
+.rp-info dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0 0 0 22px; font-size: 12.5px; }
+.rp-info dt { color: var(--mut); }
+.rp-info dd { margin: 0; color: var(--ink); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }

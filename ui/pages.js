@@ -55,6 +55,7 @@ function openAccountMenu(anchor) {
     { icon: 'link', text: tr('Connexions IA'), run: () => setView('conn') },
     { icon: 'env', text: tr('Outils (machines SSH, GitHub, MCP, skills)'), run: () => setView('env') },
     { icon: 'gear', text: tr('Réglages'), k: 'Ctrl ,', run: () => setView('settings') },
+    { icon: 'alert', text: tr('Signaler un problème'), run: openReport },
     '-',
     acc.loggedIn
       ? { icon: 'logout', text: tr('Se déconnecter de Claude…'), danger: true, run: claudeLogout }
@@ -193,6 +194,8 @@ function openProviderEditor(kind, cur) {
     { label: tr('Enregistrer et tester'), cls: 'pri', action: async () => {
       saveAdv();
       const saved = await saveProvider(collect(), keyVal() ?? undefined);
+      // L'outil de la connexion doit être installé avant de pouvoir la tester.
+      if (!(await ensureTool(saved))) return;
       const r = await testProvider(saved);
       if (r) toast(r.message, r.ok ? 'ok' : 'err');
       if (r?.ok && !cur && (await confirmBox(tr('Connexion prête'), tr('Utiliser « {name} » par défaut pour les nouvelles sessions ?', { name: esc(saved.name) }), tr('Utiliser par défaut')))) activateProvider(saved.id);

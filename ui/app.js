@@ -124,12 +124,20 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem('deck.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('deck.' + k, JSON.stringify(v)); } catch {} },
 };
-function toast(msg, kind = '', onClick) {
+/** Notification. `key` : une notification de même clé est mise à jour au lieu d'en empiler une nouvelle. */
+function toast(msg, kind = '', onClick, key) {
   const icon = { ok: 'check', err: 'alert', info: 'info' }[kind] || 'info';
-  const t = el(`<div class="toast ${kind} ${onClick ? 'click' : ''}"><span class="ti">${svg(icon)}</span><span>${esc(msg)}</span></div>`);
+  const box = $('#toasts');
+  let t = key && [...box.children].find((x) => x.dataset.key === key);
+  if (t) { t.querySelector('.tm').textContent = msg; clearTimeout(t._tm); }
+  else {
+    t = el(`<div class="toast ${kind} ${onClick ? 'click' : ''}"><span class="ti">${svg(icon)}</span><span class="tm">${esc(msg)}</span></div>`);
+    if (key) t.dataset.key = key;
+    box.append(t);
+    while (box.children.length > 4) box.firstElementChild.remove(); // jamais plus de 4 à l'écran
+  }
   t.onclick = () => { onClick && onClick(); t.remove(); };
-  $('#toasts').append(t);
-  setTimeout(() => t.remove(), kind === 'err' ? 9000 : onClick ? 8000 : 4200);
+  t._tm = setTimeout(() => t.remove(), kind === 'err' ? 9000 : onClick ? 8000 : 4200);
 }
 async function call(cmd, args) { try { return await invoke(cmd, args); } catch (e) { toast(String(e), 'err'); throw e; } }
 
@@ -155,7 +163,7 @@ const S = {
   activeId: LS.get('active', null), view: 'work',
   filter: '', showArchived: false, groupsClosed: new Set(LS.get('groupsClosed', [])),
   tabs: [], activeTab: {}, pending: {}, chatPending: {},
-  home: {}, git: {}, unread: {},
+  home: {}, git: {}, gitFetched: {}, unread: {},
   ipanel: ['preview', 'files'].includes(LS.get('ipanel', 'preview')) ? LS.get('ipanel', 'preview') : 'preview',
   previews: [], pv: null, device: LS.get('device', null), rotated: false,
   ex: { hidden: false, open: new Set(), sel: null },
@@ -253,7 +261,7 @@ function showMenu(anchor, items, opts = {}) {
     if (it === '-') { m.append(document.createElement('hr')); continue; }
     if (it.label && !it.run) { m.append(el(`<div class="lab">${esc(it.label)}</div>`)); continue; }
     if (it.html) { const h = el(it.html); m.append(h); it.setup && it.setup(h); continue; }
-    const b = el(`<button class="mi ${it.danger ? 'danger' : ''} ${it.on ? 'on' : ''}">${it.app ? `<span class="appi" style="background:${it.app[0]}">${esc(it.app[1])}</span>` : it.icon ? ico(it.icon) : ''}<span class="t">${esc(it.text)}</span>${it.k ? `<span class="k">${esc(it.k)}</span>` : ''}</button>`);
+    const b = el(`<button class="mi ${it.danger ? 'danger' : ''} ${it.on ? 'on' : ''}">${it.app ? `<span class="appi" style="background:${it.app[0]}">${esc(it.app[1])}</span>` : it.icon ? ico(it.icon) : ''}<span class="t">${esc(it.text)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.k ? `<span class="k">${esc(it.k)}</span>` : ''}</button>`);
     if (it.disabled) b.disabled = true;
     b.onclick = () => { hideMenu(); it.run(); };
     m.append(b);
@@ -475,6 +483,26 @@ function applyTermTheme() {
   S.tabs.forEach((t) => { if (!t.term) return; t.term.options.theme = termTheme(); t.term.options.minimumContrastRatio = termLight() ? 4.5 : 1; });
 }
 const projectTabs = () => S.tabs.filter((t) => t.projectId === S.activeId);
+/** Notification du système (centre de notifications), seulement quand Balise n'est pas au premier plan. */
+/** Notification maison (carte aux couleurs de Balise en bas à droite de l'écran), seulement si la fenêtre n'a pas le focus.
+ *  n = { kind: 'done' | 'wait', title, excerpt, tab } ; un clic ramène sur l'onglet concerné. */
+const notifyTabs = new Map();
+function osNotify(n) {
+  if (S.settings.notify === false || document.hasFocus()) return;
+  if (typeof n === 'string') n = { title: n };
+  const p = n.tab ? ctxOf(n.tab.projectId) : null;
+  const key = 'n' + Date.now();
+  if (n.tab) { notifyTabs.clear(); notifyTabs.set(key, n.tab); }
+  const mark = $('#logo-mark');
+  const img = mark?.querySelector('img');
+  const logo = img && img.src.startsWith('data:') ? img.src : mark?.querySelector('svg')?.outerHTML || '';
+  invoke('notify_os', { n: { kind: n.kind || 'done', title: n.title || '', body: '', excerpt: (n.excerpt || '').slice(0, 300), project: p && !isPseudo(p) ? p.name : '', color: p?.color || '', key,
+    app_name: appName(), theme: resolvedTheme(), accent: accent(), logo, lang: I18N.lang } }).catch(() => {});
+}
+listen('notify-open', (e) => {
+  const t = notifyTabs.get(e.payload); if (!t || !S.tabs.includes(t)) return;
+  selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent();
+});
 function currentTab() { const t = S.activeTab[S.activeId]; return t && S.tabs.includes(t) ? t : null; }
 function tabName(t) { return t.customTitle || t.title; }
 function renderTabs() {
@@ -628,7 +656,9 @@ function onPtyData({ id, data }) {
     const hidden = !document.hasFocus() || currentTab() !== t || S.view !== 'work';
     if (long && hidden && S.settings.notify !== false) {
       const p = ctxOf(t.projectId);
-      toast(tr('{ai} a terminé dans « {name} »', { ai: t.provider?.name || tr('L’IA'), name: p?.name }), 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      const msg = t.agent ? tr('{ai} a terminé dans « {name} »', { ai: t.agent.name, name: p?.name }) : tr('Tâche terminée dans « {name} »', { name: p?.name });
+      toast(msg, 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      osNotify({ kind: 'done', title: t.agent ? tr('{ai} a terminé', { ai: t.agent.name }) : tr('Tâche terminée'), tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
     if (t.taskId) reloadTasks().then(refreshTaskViews);
@@ -651,13 +681,52 @@ function renderTermFoot(t) {
   const cw = t.isChat ? t.chat?.ctx : st?.context_window?.used_percentage;
   const model = (t.isChat && t.chat?.model) || st?.model?.display_name || t.agent?.model || t.provider?.model || '';
   const cost = t.isChat && t.chat?.apiKey && t.chat.cost ? `<span class="tf" data-tip="${tr('Coût de la conversation (clé API)')}">${svg('gauge')}${esc(t.chat.cost.toLocaleString(I18N.locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }))}</span>` : '';
-  f.innerHTML = `<span class="tf conn"><span class="cdot ${t.alive ? '' : 'off'}"></span>${esc(t.provider?.name || tr('IA'))}</span>
+  const prov = t.provider || (t.isChat ? providerOf(null) : null);
+  // Dans le chat, connexion et modèle sont des boutons : changer de modèle en cours de route, ou de connexion.
+  const tag = t.isChat ? 'button' : 'span';
+  f.innerHTML = `<${tag} class="tf conn ${t.isChat ? 'tfb' : ''}" data-a="conn" ${t.isChat ? `data-tip="${tr('Changer de connexion IA')}"` : ''}><span class="cdot ${t.alive ? '' : 'off'}"></span>${esc(prov?.name || tr('IA'))}${t.isChat ? svg('chev') : ''}</${tag}>
     ${t.agent ? `<span class="tf">${svg('bot')}${esc(t.agent.name)}</span>` : ''}
-    ${model ? `<span class="tf">${svg('spark')}${esc(model)}</span>` : ''}
+    ${model || t.isChat ? `<${tag} class="tf ${t.isChat ? 'tfb' : ''}" data-a="model" ${t.isChat ? `data-tip="${tr('Changer de modèle')}"` : ''}>${svg('spark')}${esc(prettyModel(model) || tr('Modèle'))}${t.isChat ? svg('chev') : ''}</${tag}>` : ''}
     <span class="grow"></span>
     ${cost}
     ${cw != null && t.alive ? `<span class="tf ctx" data-tip="${tr('Contexte utilisé par la conversation')}"><span class="mini"><i style="width:${Math.min(100, cw)}%"></i></span>${fmtPct(Math.round(cw))}</span>` : ''}
     <span class="tf dim">${esc(ctxOf(t.projectId)?.path || '')}</span>`;
+  if (t.isChat) {
+    hydrate(f);
+    f.querySelector('[data-a=conn]').onclick = (e) => chatConnMenu(t, e.currentTarget);
+    f.querySelector('[data-a=model]').onclick = (e) => chatModelMenu(t, e.currentTarget);
+  }
+}
+/** « claude-opus-4-7[1m] » → « Opus 4.7 » ; les autres noms restent tels quels. */
+function prettyModel(m) {
+  const x = String(m || '').match(/^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)/i);
+  if (!x) return String(m || '');
+  return x[1][0].toUpperCase() + x[1].slice(1).toLowerCase() + ' ' + x[2] + (x[3] ? '.' + x[3] : '');
+}
+function chatModelMenu(t, anchor) {
+  const prov = t.provider || providerOf(null);
+  const cur = t.chat?.model || '';
+  const claude = !prov || prov.kind === 'claude' || prov.kind === 'anthropic';
+  const opts = claude
+    ? [['opus', 'Opus', tr('Le plus capable, pour les tâches complexes')], ['sonnet', 'Sonnet', tr('Rapide et très bon, pour la plupart des tâches')], ['haiku', 'Haiku', tr('Le plus rapide et le plus économe')]]
+    : [...new Set([prov.model, prov.small_model].filter(Boolean))].map((m) => [m, m, m === prov.model ? tr('Modèle principal de la connexion') : tr('Modèle rapide de la connexion')]);
+  const isCur = (k) => cur && (cur === k || cur.toLowerCase().includes('-' + k.toLowerCase() + '-'));
+  showMenu(anchor, [
+    { label: tr('Modèle · s’applique aux prochains messages') },
+    ...opts.map(([k, name, sub]) => ({ icon: 'spark', text: name, sub, on: isCur(k), run: () => t.chat.setModel(k) })),
+    '-',
+    { icon: 'edit', text: tr('Autre modèle…'), run: async () => { const m = await promptBox(tr('Autre modèle'), cur, tr('Nom exact du modèle')); if (m) t.chat.setModel(m); } },
+  ]);
+}
+function chatConnMenu(t, anchor) {
+  const prov = t.provider || providerOf(null);
+  const provs = S.providers.filter((x) => x.enabled);
+  showMenu(anchor, [
+    { label: tr('Nouvelle session avec…') },
+    ...provs.map((x) => ({ icon: x.kind === 'cli' ? 'term' : 'link', text: x.name, sub: x.id === prov?.id ? tr('connexion de cette session') : x.model || '', on: x.id === prov?.id, run: () => openTab('claude', { providerId: x.id }) })),
+    '-',
+    { icon: 'plug', text: tr('Gérer les connexions IA'), run: () => setView('conn') },
+  ]);
 }
 function showCurrent() {
   const p = active(); const cur = currentTab();
@@ -716,6 +785,15 @@ async function loadHome(p) {
     p.note_path ? invoke('read_text', { path: p.note_path, max: 6000 }).catch(() => null) : Promise.resolve(null),
   ]);
   S.home[id] = { sessions, note }; S.git[id] = git;
+  // Nouveautés sur le dépôt distant ? (fetch discret, au plus une fois toutes les 5 minutes par projet)
+  if (git?.remote && Date.now() - (S.gitFetched[id] || 0) > 300000) {
+    S.gitFetched[id] = Date.now();
+    invoke('git_fetch', { path: p.path }).then(async (ok) => {
+      if (!ok) return;
+      const g2 = await invoke('git_info', { path: p.path }).catch(() => null);
+      if (g2 && (g2.behind !== git.behind || g2.ahead !== git.ahead)) { S.git[id] = g2; if (S.activeId === id) { renderHome(); renderCrumb(); } }
+    }).catch(() => {});
+  }
   if (S.activeId === id) { renderHome(); renderCrumb(); if (S.ipanel === 'files') renderExplorer(); }
 }
 
@@ -762,19 +840,40 @@ async function openPreview(id) {
   const pv = await call('get_preview', { projectId: p.id, id });
   renderPreview(pv);
 }
+const pvIcon = (v) => { const k = v.kind === 'file' ? kindFromPath(v.path) : v.kind; return KIND_ICON[k === 'html' || k === 'url' ? 'web' : k] || 'file'; };
 function renderRecents() {
   const r = $('#recents'); r.innerHTML = '';
-  const cur = S.pv;
+  const cur = S.pv, n = S.previews.length;
+  // Bouton fixe à gauche : la liste complète, avec recherche (les étiquettes seules deviennent illisibles au-delà de quelques aperçus).
+  if (n > 1) {
+    const all = el(`<button class="chip all" data-tip="${tr('Tous les aperçus')}">${ico('history')}<span>${n}</span></button>`);
+    all.onclick = (e) => previewListMenu(e.currentTarget);
+    r.append(all);
+  }
   if (cur && cur.transient) {
     const c = el(`<button class="chip tmp on" data-tip="${tr('Aperçu temporaire — épingle-le pour le garder')}">${ico(KIND_ICON[pvKind(cur)] || 'file')}<span>${esc(cur.title)}</span></button>`);
     r.append(c);
   }
-  for (const v of S.previews.slice(0, 40)) {
-    const k = v.kind === 'file' ? kindFromPath(v.path) : v.kind;
-    const c = el(`<button class="chip ${cur && cur.id === v.id ? 'on' : ''}" data-tip="${esc(v.title)} · ${esc(fmtDate(v.created))}">${ico(KIND_ICON[k === 'html' || k === 'url' ? 'web' : k] || 'file')}<span>${esc(v.title)}</span></button>`);
+  for (const v of S.previews.slice(0, 30)) {
+    const c = el(`<button class="chip ${cur && cur.id === v.id ? 'on' : ''}" data-tip="${esc(v.title)} · ${esc(fmtDate(v.created))}">${ico(pvIcon(v))}<span>${esc(v.title)}</span></button>`);
     c.onclick = () => openPreview(v.id);
     r.append(c);
   }
+  const on = r.querySelector('.chip.on:not(.all)');
+  if (on) requestAnimationFrame(() => on.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+}
+function previewListMenu(anchor) {
+  const p = active(); if (!p) return;
+  const items = S.previews.map((v) => ({ icon: pvIcon(v), text: v.title, sub: fmtDate(v.created), on: S.pv && S.pv.id === v.id, run: () => openPreview(v.id), _q: (v.title + ' ' + (v.path || '')).toLowerCase() }));
+  showMenu(anchor, [
+    { html: `<div class="msearch">${ico('search')}<input placeholder="${tr('Rechercher un aperçu…')}" spellcheck="false"></div>`, setup: (h) => {
+      const inp = h.querySelector('input'); setTimeout(() => inp.focus(), 0);
+      inp.oninput = () => { const q = inp.value.trim().toLowerCase(); const bs = [...$('#menu').querySelectorAll('.mi')]; items.forEach((it, i) => { if (bs[i]) bs[i].hidden = !!q && !it._q.includes(q); }); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') { const b = [...$('#menu').querySelectorAll('.mi')].find((x) => !x.hidden); b && b.click(); } else if (e.key === 'Escape') hideMenu(); };
+    } },
+    { label: trn(items.length, '{n} aperçu, du plus récent au plus ancien', '{n} aperçus, du plus récent au plus ancien') },
+    ...items,
+  ]);
 }
 $('#recents').addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.currentTarget.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
 
@@ -1053,13 +1152,23 @@ function onPreview(pv) {
     S.previews.unshift(pv);
     renderPreview(pv);
     if (S.ipanel !== 'preview') $('#pv-pip').classList.add('on');
-    if ($('#work').classList.contains('noinsp')) toast(tr('Nouvel aperçu : {title}', { title: pv.title }), 'info', () => { toggleInsp(false); showIPanel('preview'); });
+    if ($('#work').classList.contains('noinsp')) pvToast(pv, tr('Nouvel aperçu : {title}', { title: pv.title }), () => { toggleInsp(false); showIPanel('preview'); });
   } else {
     S.unread[pv.project_id] = (S.unread[pv.project_id] || 0) + 1;
     renderProjects();
     const op = proj(pv.project_id);
-    toast(tr('Nouvel aperçu dans « {name} » : {title}', { name: op?.name || '?', title: pv.title }), 'info', () => { selectProject(pv.project_id); setView('work'); toggleInsp(false); showIPanel('preview'); });
+    pvToast(pv, tr('Nouvel aperçu dans « {name} » : {title}', { name: op?.name || '?', title: pv.title }), () => { selectProject(pv.project_id); setView('work'); toggleInsp(false); showIPanel('preview'); });
   }
+}
+/** Une seule notification par projet quand l'IA génère plusieurs aperçus d'affilée. */
+const pvBurst = {};
+function pvToast(pv, one, go) {
+  const b = pvBurst[pv.project_id] = Date.now() - (pvBurst[pv.project_id]?.at || 0) < 10000 ? pvBurst[pv.project_id] : { n: 0 };
+  b.n++; b.at = Date.now();
+  const op = proj(pv.project_id);
+  const msg = b.n === 1 ? one : pv.project_id === S.activeId ? trn(b.n, '{n} nouvel aperçu', '{n} nouveaux aperçus') + ' · ' + pv.title
+    : tr('{count} dans « {name} »', { count: trn(b.n, '{n} nouvel aperçu', '{n} nouveaux aperçus'), name: op?.name || '?' });
+  toast(msg, 'info', go, 'pv:' + pv.project_id);
 }
 async function previewFile(path) {
   const kind = kindFromPath(path);
@@ -1282,7 +1391,7 @@ function renderSettings() {
       <div class="card set-card"><h3>${tr('GÉNÉRAL')}</h3>
       <div class="set"><div><h4>${tr('Langue')}</h4><p>${tr('Langue de l’interface et des réponses de l’IA.')}</p></div><div><div class="seg inline" id="st-lang">${langs.map(([k, n]) => `<button data-v="${k}" class="${(s.language || '') === k ? 'on' : ''}">${esc(n)}</button>`).join('')}</div></div></div>
       <div class="set"><div><h4>${tr('Ton nom')}</h4><p>${tr('Affiché en bas à gauche. Vide : nom du compte connecté.')}</p></div><div><input class="inp" id="st-user" maxlength="40" placeholder="${tr('Automatique')}" value="${esc(s.user_name || '')}"></div></div>
-      <div class="set"><div><h4>${tr('Notifications')}</h4><p>${tr('Quand l’IA termine une longue tâche en arrière-plan.')}</p></div><div><label class="row2" id="st-notify"><span class="toggle ${s.notify !== false ? 'on' : ''}"></span>${tr('Me prévenir quand l’IA a terminé')}</label></div></div>
+      <div class="set"><div><h4>${tr('Notifications')}</h4><p>${tr('Notification du système quand l’IA termine une longue tâche ou attend ta réponse, si Balise n’est pas au premier plan.')}</p></div><div><label class="row2" id="st-notify"><span class="toggle ${s.notify !== false ? 'on' : ''}"></span>${tr('Me prévenir quand l’IA a terminé')}</label></div></div>
       </div>
       <div class="card set-card"><h3>${tr('DÉMARRAGE ET ARRIÈRE-PLAN')}</h3>
       <div class="set"><div><h4>${tr('Démarrage')}</h4><p>${tr('Lancé discrètement à l’ouverture de la session, prêt pour les automatisations.')}</p></div><div><label class="row2" id="st-auto"><span class="toggle" id="st-auto-t"></span>${tr('Lancer {app} au démarrage de l’ordinateur', { app: esc(appName()) })}</label></div></div>
@@ -1353,6 +1462,7 @@ function renderSettings() {
         <div class="about-head"><div class="mark brand-mark"></div><div class="grow"><h4>${esc(appName())} <span class="ver">${esc(S.version)}</span></h4><p id="upd-status" class="dim">${updateStatusText()}</p></div>
           <div class="about-act">${UPDATE.last ? `<button class="btn pri" id="st-upd-go">${ico('download')}${tr('Installer la version {v}', { v: esc(UPDATE.last.version) })}</button>` : ''}<button class="btn ${UPDATE.last ? 'soft' : 'pri'}" id="st-upd">${ico('reload')}${tr('Vérifier les mises à jour')}</button></div></div>
         <div class="set"><div><h4>${tr('Mises à jour')}</h4><p>${tr('{app} vérifie au démarrage puis toutes les 4 heures. Les mises à jour sont signées : seule une version authentique peut s’installer.', { app: esc(appName()) })}</p></div><div></div></div>
+        <div class="set"><div><h4>${tr('Un problème ?')}</h4><p>${tr('Signale un bug ou propose une idée : un ticket GitHub déjà rempli avec les infos utiles, sans donnée personnelle.')}</p></div><div><button class="btn soft" id="st-report">${ico('alert')}${tr('Signaler un problème')}</button></div></div>
         <div class="set"><div><h4>${tr('Code source et licence')}</h4><p>${tr('Logiciel libre sous licence GPL-3.0. Aucune télémétrie.')}</p></div><div><button class="btn soft" id="st-src">${ico('code')}GitHub</button></div></div>
       </div>
     </section>
@@ -1360,6 +1470,7 @@ function renderSettings() {
   hydrate(page);
   showSetSec(setTab());
   $$('.set-nav button', page).forEach((b) => (b.onclick = () => { LS.set('setTab', b.dataset.sec); showSetSec(b.dataset.sec); }));
+  $('#st-report').onclick = openReport;
   $('#st-src').onclick = () => invoke('open_path', { target: 'https://github.com/marqcom/Balise', reveal: false }).catch(() => {});
   $('#st-upd-go') && ($('#st-upd-go').onclick = () => showUpdate(UPDATE.last, true));
   $$('.th', page).forEach((b) => (b.onclick = () => setTheme(b.dataset.t)));
@@ -1520,6 +1631,8 @@ function paletteItems() {
     { icon: 'env', text: tr('Outils (SSH, GitHub, MCP, skills)'), run: () => setView('env') },
     { icon: 'palette', text: tr('Personnaliser (nom, logo, couleur)'), run: () => setView('settings') },
     { icon: 'gear', text: tr('Réglages'), k: 'Ctrl ,', run: () => setView('settings') },
+    { icon: 'alert', text: tr('Signaler un problème'), run: openReport },
+    { icon: 'link', text: tr('Choisir une IA'), run: openWelcome },
   ].filter(Boolean);
   const sshs = machineList().map((m) => ({ icon: m.local ? 'laptop' : 'server', text: m.local ? tr('Cet ordinateur (terminal)') : tr('Machine {name}', { name: m.name }), run: () => { selectProject('machine:' + m.name); setView('work'); } }));
   const projects = S.projects.filter((x) => x.status !== 'archivé').sort((a, b) => (lastActivity(b) || '').localeCompare(lastActivity(a) || ''))
@@ -1667,6 +1780,7 @@ async function boot() {
   renderMe(); renderAgentCount();
   loadEnv().then(() => { renderMachines(); testMachines(); });
   loadAccount();
+  setTimeout(() => checkSetup(), 1500);
   refreshInbox();
   setInterval(refreshInbox, 300000);
 }

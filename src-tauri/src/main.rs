@@ -250,6 +250,9 @@ struct SpawnReq {
     provider_id: Option<String>,
     #[serde(default)]
     task_id: Option<String>,
+    /// Vue chat : mode de travail de départ (ignoré si un agent impose le sien).
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 fn deck_prompt(p: &Project, app_name: &str) -> String {
@@ -410,6 +413,11 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
             args.push(a.permission_mode.clone());
         }
         allowed.extend(a.tools.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
+    } else if chat {
+        if let Some(m) = req.mode.as_deref().filter(|m| ["acceptEdits", "bypassPermissions"].contains(m)) {
+            args.push("--permission-mode".into());
+            args.push(m.into());
+        }
     }
     if !allowed.is_empty() {
         args.push("--allowedTools".into());
@@ -439,6 +447,93 @@ fn pty_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<String, String> {
         pl.args.insert(0, f);
     }
     st.ptys.spawn(app, &pl.prog, pl.args, &pl.cwd, cols, rows, pl.env)
+}
+
+/// Notification du système (centre de notifications Windows, macOS ou Linux), quand Balise n'est pas au premier plan.
+/// Notification maison (petite fenêtre aux couleurs de Balise, en bas à droite de l'écran) :
+/// les notifications du système affichent « PowerShell » hors installation et ne se personnalisent pas.
+#[derive(serde::Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+struct NotifyReq {
+    kind: String,
+    title: String,
+    body: String,
+    excerpt: String,
+    project: String,
+    color: String,
+    key: String,
+    app_name: String,
+    theme: String,
+    accent: String,
+    logo: String,
+    lang: String,
+}
+static NOTIFY: std::sync::Mutex<Option<NotifyReq>> = std::sync::Mutex::new(None);
+const NOTIFY_W: f64 = 392.0;
+
+fn notify_place(app: &AppHandle, w: &tauri::WebviewWindow, h: f64) {
+    let mon = app.get_webview_window("main").and_then(|m| m.current_monitor().ok().flatten()).or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(m) = mon {
+        let sf = m.scale_factor();
+        let wa = m.work_area();
+        let (pw, ph) = ((NOTIFY_W * sf) as i32, (h * sf) as i32);
+        let x = wa.position.x + wa.size.width as i32 - pw - (8.0 * sf) as i32;
+        let y = wa.position.y + wa.size.height as i32 - ph - (8.0 * sf) as i32;
+        let _ = w.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32));
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+#[tauri::command]
+async fn notify_os(app: AppHandle, n: NotifyReq) -> Result<(), String> {
+    *NOTIFY.lock().unwrap() = Some(n.clone());
+    if let Some(w) = app.get_webview_window("notify") {
+        let _ = w.emit("notify-update", n);
+        let _ = w.show();
+        return Ok(());
+    }
+    let w = tauri::WebviewWindowBuilder::new(&app, "notify", tauri::WebviewUrl::App("notify.html".into()))
+        .title("Balise")
+        .inner_size(NOTIFY_W, 140.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(e2s)?;
+    notify_place(&app, &w, 140.0);
+    Ok(())
+}
+#[tauri::command]
+fn notify_get() -> Option<NotifyReq> {
+    NOTIFY.lock().unwrap().clone()
+}
+/// La page de notification annonce sa hauteur : on ajuste la fenêtre pour ne pas bloquer les clics autour.
+#[tauri::command]
+fn notify_ready(app: AppHandle, height: f64) {
+    if let Some(w) = app.get_webview_window("notify") {
+        notify_place(&app, &w, height.clamp(60.0, 400.0));
+        let _ = w.show();
+    }
+}
+#[tauri::command]
+fn notify_close(app: AppHandle, open: bool) {
+    let key = NOTIFY.lock().unwrap().as_ref().map(|n| n.key.clone()).unwrap_or_default();
+    if let Some(w) = app.get_webview_window("notify") {
+        let _ = w.close();
+    }
+    if open {
+        if let Some(m) = app.get_webview_window("main") {
+            let _ = m.show();
+            let _ = m.unminimize();
+            let _ = m.set_focus();
+            let _ = m.emit("notify-open", key);
+        }
+    }
 }
 
 /// Session IA en vue chat. Erreur « chat-unsupported » si la connexion n'est pas Claude Code
@@ -548,6 +643,14 @@ fn open_path(target: String, reveal: Option<bool>) -> Result<(), String> {
 #[tauri::command]
 async fn git_info(path: String) -> Result<gitinfo::GitInfo, String> {
     Ok(gitinfo::info(&path))
+}
+#[tauri::command]
+async fn git_fetch(path: String) -> bool {
+    gitinfo::fetch(&path)
+}
+#[tauri::command]
+async fn git_sync(path: String, actions: Vec<String>, message: Option<String>) -> Result<String, String> {
+    gitinfo::sync(&path, &actions, message.as_deref().unwrap_or(""))
 }
 #[tauri::command]
 async fn git_diff(path: String, file: String) -> Result<String, String> {
@@ -919,6 +1022,12 @@ async fn claude_account() -> Result<Value, String> { Ok(blocking!(manage::claude
 #[tauri::command]
 async fn claude_logout() -> Result<(), String> { blocking!(manage::claude_logout()) }
 #[tauri::command]
+async fn tool_status(cmd: String) -> Value { manage::tool_status(&cmd) }
+#[tauri::command]
+fn tool_install(app: AppHandle, tool: String) -> Result<(), String> { manage::tool_install(app, tool) }
+#[tauri::command]
+async fn sys_info() -> Value { manage::sys_info() }
+#[tauri::command]
 fn open_console(action: String) -> Result<(), String> { manage::open_console(&action) }
 
 // ---------- Personnalisation ----------
@@ -1215,16 +1324,16 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, project_stats, discover, add_projects, create_project, update_project, mark_opened,
-            set_onboarded, save_settings, create_note, pty_spawn, pty_write, pty_resize, pty_kill, chat_spawn, chat_send, chat_control, chat_kill, chat_undo, chat_history,
+            set_onboarded, save_settings, notify_os, notify_get, notify_ready, notify_close, create_note, pty_spawn, pty_write, pty_resize, pty_kill, chat_spawn, chat_send, chat_control, chat_kill, chat_undo, chat_history,
             list_sessions, list_dir, read_data_url, read_text, write_text, save_capture, copy_into, open_path,
-            git_info, git_diff, list_previews, get_preview, delete_preview, add_preview, open_url_window,
+            git_info, git_diff, git_sync, git_fetch, list_previews, get_preview, delete_preview, add_preview, open_url_window,
             pick_folder, pick_file, save_file, export_projects, import_zip, archive_project, restore_project,
             delete_plan, delete_project, env_info, activity, usage, serve_url, open_with_apps, open_with,
             open_with_dialog, file_meta, latest_mtime, provider_save, provider_delete, provider_test, provider_activate,
             agent_save, agent_delete, agent_export, ssh_detail, ssh_test, ssh_auth_test, ssh_save_host, ssh_delete_host,
             ssh_keygen, ssh_delete_key, github_info, github_logout, git_identity, mcp_list, mcp_health, mcp_save, mcp_remove,
             mcp_toggle, skills_list, skill_detail, skill_toggle, skill_delete, plugins_list, plugin_action, subagents,
-            subagent_delete, claude_account, claude_logout, open_console, set_icon, save_logo,
+            subagent_delete, claude_account, claude_logout, open_console, tool_status, tool_install, sys_info, set_icon, save_logo,
             space_save, space_delete, space_order, tasks_list, task_save, task_delete, task_move, inbox_list, inbox_ignore,
             automations_list, automation_save, automation_delete, automation_run, automation_runs, automation_draft,
             backup_export, backup_inspect, backup_restore, backup_default_name, autostart_get, autostart_set, set_ui_lang, update_check, update_install

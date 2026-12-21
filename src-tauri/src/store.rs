@@ -93,6 +93,10 @@ pub struct Settings {
     pub term_theme: String,
     /// Sessions IA : « chat » (par défaut) ou « terminal ».
     pub session_view: String,
+    /// Mode de travail des nouvelles sessions chat (« default », « acceptEdits » ou « bypassPermissions »).
+    pub chat_mode: String,
+    /// L'utilisateur a lu l'avertissement du mode « Tout autoriser ».
+    pub chat_bypass_ok: bool,
     /// Fermer la fenêtre la réduit dans la zone de notification (les automatisations continuent).
     pub keep_running: bool,
     /// Langue choisie : « » (automatique, selon le système), « fr » ou « en ».
@@ -122,6 +126,8 @@ impl Default for Settings {
             active_provider: "claude".into(),
             term_theme: "auto".into(),
             session_view: "chat".into(),
+            chat_mode: "default".into(),
+            chat_bypass_ok: false,
             keep_running: true,
             language: String::new(),
             last_lang: String::new(),

@@ -1,5 +1,6 @@
 # Compilations et dépendances
 /src-tauri/target/
+/src-tauri/target-test/
 /src-tauri/gen/
 /node_modules/
 # Bibliothèques copiées par scripts/vendor.mjs

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Balise</title>
+<link rel="stylesheet" href="notify.css">
+</head>
+<body>
+  <div class="card" id="card" role="alert">
+    <div class="glow"></div>
+    <div class="head">
+      <span class="mark" id="mark"></span>
+      <span class="app" id="app">Balise</span>
+      <span class="dot">·</span>
+      <span class="when" id="when"></span>
+      <button class="x" id="x" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="main">
+      <span class="ic" id="ic"></span>
+      <div class="tx">
+        <b id="title"></b>
+        <span class="proj" id="proj"><i id="pdot"></i><span id="pname"></span></span>
+        <p id="excerpt"></p>
+      </div>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+  <script src="notify.js"></script>
+</body>
+</html>

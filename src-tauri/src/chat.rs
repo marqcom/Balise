@@ -14,10 +14,12 @@ use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
-/// Options ajoutées à toute session chat.
-pub const CHAT_ARGS: [&str; 9] = [
+/// Options ajoutées à toute session chat. `--allow-dangerously-skip-permissions` ne retire aucune
+/// demande par lui-même : il permet seulement à l'utilisateur de choisir « Tout autoriser » en cours de session
+/// (sans lui, Claude Code refuse ce mode).
+pub const CHAT_ARGS: [&str; 10] = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-    "--permission-prompt-tool", "stdio",
+    "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions",
 ];
 
 struct Proc {
