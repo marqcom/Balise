@@ -87,7 +87,7 @@ fn vault_rel(vault: &str, note: &str) -> Option<String> {
 }
 
 /// Dernier élément d'un chemin, quel que soit le système qui l'a écrit.
-fn base_name(p: &str) -> String {
+pub fn base_name(p: &str) -> String {
     p.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("projet").to_string()
 }
 

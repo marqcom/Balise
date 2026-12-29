@@ -87,6 +87,12 @@ fn get_state(st: St) -> Value {
            "providers": s.providers, "agents": s.agents, "spaces": s.spaces, "tasks": s.tasks, "version": env!("CARGO_PKG_VERSION")})
 }
 
+/// Note de cette version, embarquée à la compilation : lisible sans connexion.
+#[tauri::command]
+fn release_notes() -> &'static str {
+    updater::NOTES
+}
+
 #[tauri::command]
 async fn project_stats(st: St<'_>) -> Result<HashMap<String, claude_data::Stats>, String> {
     let ps: Vec<Project> = st.store.lock().unwrap().projects.clone();
@@ -276,13 +282,26 @@ fn deck_prompt(p: &Project, app_name: &str) -> String {
     s
 }
 
+/// Consigne d'une session IA ouverte sur une machine distante.
+fn machine_prompt(host: &str, dir: &str, app_name: &str) -> String {
+    format!(
+        "Tu es lancé depuis {app_name} pour administrer la machine distante « {host} » par SSH. Tu tournes sur l'ordinateur de l'utilisateur, PAS sur {host} : tout ce qu'il te demande concerne {host}, sauf s'il parle explicitement de son ordinateur.\n\
+        ACCÈS : passe par ton outil de commandes, avec `ssh -o BatchMode=yes -o ConnectTimeout=10 {host} '<commande>'`. L'hôte est déjà configuré (adresse, utilisateur, clé). Pour un script, envoie-le sur l'entrée standard : `ssh -o BatchMode=yes {host} 'bash -s' <<'EOF'`. Pour un fichier : lis-le avec ssh, prépare la nouvelle version dans ton dossier de travail local ({dir}), puis copie-la avec scp. Tes outils de lecture et d'écriture de fichiers n'agissent que sur l'ordinateur local. Ne lance rien d'interactif (éditeur, top, menu) ; pour une tâche longue, utilise nohup ou systemd-run avec un journal.\n\
+        PRUDENCE : commence par regarder (système, services, espace disque) avant de modifier. Donne à chaque commande une description courte et claire : l'utilisateur la lit pour l'autoriser. Avant de modifier un fichier de configuration, fais-en une copie datée à côté. Vérifie la syntaxe avant de recharger un service (nginx -t, sshd -t…). Demande avant toute action destructrice ou qui coupe un service, et avant un redémarrage. Ne touche jamais à SSH, au pare-feu ou au réseau sans garantir que la connexion actuelle restera possible. À la fin, vérifie le résultat et résume ce qui a changé et comment revenir en arrière.\n\
+        SUDO : essaie `sudo -n`. S'il faut un mot de passe, ne le demande JAMAIS dans la conversation et ne contourne pas : donne la commande exacte à l'utilisateur, il la lancera dans un terminal ouvert sur {host} depuis {app_name}. Si la connexion SSH est refusée, dis-le simplement et propose de relancer l'autorisation depuis la page de la machine.\n\
+        LANGUE : l'interface de l'utilisateur est en {} ; réponds dans cette langue, sauf s'il t'écrit dans une autre.",
+        lang_name()
+    )
+}
+
 /// Ce qu'il faut lancer pour une session : programme, arguments, dossier, environnement.
 /// `first` : consigne de départ (agent, tâche, tri), envoyée comme premier message ; `claude` : vrai Claude Code.
-struct Plan { prog: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, first: Option<String>, claude: bool }
+/// `own_models` : modèles d'Anthropic (abonnement ou clé), sans modèle imposé par un agent.
+struct Plan { prog: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, first: Option<String>, claude: bool, own_models: bool }
 
 /// `chat` : session affichée en conversation (consigne adaptée : images en ligne, pas de terminal).
 fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
-    let p = context(&st, &req.project_id)?;
+    let mut p = context(&st, &req.project_id)?;
     let s = settings(&st);
     let task = req.task_id.as_ref().and_then(|id| st.store.lock().unwrap().tasks.iter().find(|t| &t.id == id && t.project_id == p.id).cloned());
     let task_prompt = task.as_ref().map(|t| {
@@ -299,14 +318,29 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
     if req.kind == "shell" {
         // macOS / Linux : shell de connexion, pour retrouver le même environnement qu'un terminal ouvert à la main.
         let shell_args = if cfg!(windows) { vec![] } else { vec!["-l".to_string()] };
-        return Ok(Plan { prog: s.shell_cmd.clone(), args: shell_args, cwd: p.path.clone(), env: vec![], first: None, claude: false });
+        return Ok(Plan { prog: s.shell_cmd.clone(), args: shell_args, cwd: p.path.clone(), env: vec![], first: None, claude: false, own_models: false });
     }
     if req.kind == "ssh" {
         let host = req.resume.clone().unwrap_or_default();
         if host.is_empty() || host.starts_with('-') || host.contains(char::is_whitespace) {
             return Err("Hôte SSH invalide".into());
         }
-        return Ok(Plan { prog: "ssh".into(), args: vec![host], cwd: p.path.clone(), env: vec![], first: None, claude: false });
+        return Ok(Plan { prog: "ssh".into(), args: vec![host], cwd: p.path.clone(), env: vec![], first: None, claude: false, own_models: false });
+    }
+    // Première connexion de l'IA à une machine : dépose la clé publique (mot de passe demandé une fois, dans le terminal).
+    if req.kind == "ssh-setup" {
+        let args = manage::ssh_setup_args(&req.resume.clone().unwrap_or_default())?;
+        return Ok(Plan { prog: "ssh".into(), args, cwd: p.path.clone(), env: vec![], first: None, claude: false, own_models: false });
+    }
+    // IA sur une machine distante : elle tourne ici, dans un dossier dédié (historique propre à la machine), et agit par SSH.
+    let machine = p.id.strip_prefix("machine:").filter(|h| *h != "local").map(String::from);
+    if let Some(host) = &machine {
+        if !manage::safe_name(host) {
+            return Err("Hôte SSH invalide".into());
+        }
+        let d = data_dir().join("machines").join(id_dir(host));
+        std::fs::create_dir_all(&d).map_err(e2s)?;
+        p.path = d.to_string_lossy().into();
     }
     // Agent et connexion : l'agent impose sa connexion, sinon celle demandée, sinon la connexion active.
     let (agent, prov) = {
@@ -334,6 +368,9 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
     if organizer && prov.kind == "cli" {
         return Err(format!("Le tri automatique a besoin d'une connexion qui gère les outils de {} : abonnement Claude ou API compatible. Choisis-en une dans le menu de la session.", s.app_name));
     }
+    if machine.is_some() && prov.kind == "cli" {
+        return Err("Sur une machine, l'IA a besoin d'une connexion Claude (abonnement ou API compatible). Choisis-en une dans le menu de la session.".into());
+    }
     // Autre outil en ligne de commande (Codex, Gemini CLI…) : lancé tel quel.
     if prov.kind == "cli" {
         let mut args: Vec<String> = prov.cli_args.split_whitespace().map(String::from).collect();
@@ -342,7 +379,7 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
         if !first.is_empty() {
             args.push(first);
         }
-        return Ok(Plan { prog: prov.cli.clone(), args, cwd: p.path.clone(), env, first: None, claude: false });
+        return Ok(Plan { prog: prov.cli.clone(), args, cwd: p.path.clone(), env, first: None, claude: false, own_models: false });
     }
     let mut args: Vec<String> = vec![];
     // La consigne de départ d'un agent passe en premier (avant les options à valeurs multiples).
@@ -361,7 +398,7 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
         _ => {}
     }
     let mut allowed = vec![];
-    if port > 0 {
+    if port > 0 && machine.is_none() {
         let cfg = data_dir().join("mcp").join(format!("{}.json", p.id));
         let _ = std::fs::create_dir_all(cfg.parent().unwrap());
         let url = format!("http://127.0.0.1:{port}/mcp/{}/{}", mcp::token(), p.id);
@@ -398,7 +435,10 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
             args.push(set.to_string_lossy().into());
         }
     }
-    let mut sys = deck_prompt(&p, &s.app_name);
+    let mut sys = match &machine {
+        Some(h) => machine_prompt(h, &p.path, &s.app_name),
+        None => deck_prompt(&p, &s.app_name),
+    };
     if chat {
         sys.push_str("\n\nAFFICHAGE : l'utilisateur te voit dans une interface de conversation (pas un terminal) qui affiche le Markdown. Pour lui montrer une image (fichier du projet, capture, image que tu viens de créer), écris-la en Markdown avec son chemin : ![description](chemin/vers/image.png) ; elle s'affiche directement dans la conversation. Les schémas en bloc ```mermaid sont dessinés aussi.");
     }
@@ -435,7 +475,8 @@ fn launch_plan(st: &St, req: SpawnReq, chat: bool) -> Result<Plan, String> {
     for extra in s.claude_args.split_whitespace() {
         args.push(extra.to_string());
     }
-    Ok(Plan { prog: s.claude_cmd.clone(), args, cwd: p.path.clone(), env, first, claude: true })
+    let own_models = agent.is_none() && matches!(prov.kind.as_str(), "claude" | "anthropic");
+    Ok(Plan { prog: s.claude_cmd.clone(), args, cwd: p.path.clone(), env, first, claude: true, own_models })
 }
 
 #[tauri::command]
@@ -547,6 +588,19 @@ fn chat_spawn(app: AppHandle, st: St, req: SpawnReq) -> Result<Value, String> {
     let mut args: Vec<String> = chat::CHAT_ARGS.iter().map(|x| x.to_string()).collect();
     args.extend(pl.args);
     let id = st.chats.spawn(app, &pl.prog, args, &pl.cwd, pl.env)?;
+    // Avant tout message : liste des commandes et des modèles, puis modèle et effort retenus par l'utilisateur.
+    // Une version de Claude Code qui ne connaît pas une demande y répond par une erreur, sans gêner la session.
+    let control = |rid: &str, request: Value| st.chats.send(&id, &json!({"type": "control_request", "request_id": rid, "request": request}));
+    control("balise-init", json!({"subtype": "initialize"}))?;
+    if pl.own_models {
+        let s = settings(&st);
+        if !s.chat_model.is_empty() {
+            control("balise-model", json!({"subtype": "set_model", "model": s.chat_model}))?;
+        }
+        if !s.chat_effort.is_empty() {
+            control("balise-effort", json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": s.chat_effort}}))?;
+        }
+    }
     let mut turn = 0;
     if let Some(f) = &pl.first {
         turn = st.chats.user(&id, &chat::user_message(f, &[]))?;
@@ -587,6 +641,27 @@ fn chat_control(st: St, id: String, msg: Value) -> Result<(), String> {
 #[tauri::command]
 async fn chat_history(path: String, id: String) -> Result<Vec<Value>, String> {
     Ok(claude_data::history(&path, &id))
+}
+
+#[tauri::command]
+async fn agents_history(path: String) -> Result<Vec<Value>, String> {
+    Ok(claude_data::agents_history(&path))
+}
+
+/// Recherche dans les conversations de plusieurs dossiers (projets, machines, conversations libres).
+#[tauri::command]
+async fn search_conversations(query: String, paths: Vec<String>) -> Result<Vec<Value>, String> {
+    Ok(claude_data::search(&query, &paths))
+}
+
+#[tauri::command]
+async fn agent_log(path: String, session: String, agent: String) -> Result<Vec<Value>, String> {
+    Ok(claude_data::agent_log(&path, &session, &agent))
+}
+
+#[tauri::command]
+async fn project_subagents(path: String) -> Result<Value, String> {
+    Ok(manage::subagents_in(&std::path::Path::new(&path).join(".claude").join("agents")))
 }
 
 #[tauri::command]
@@ -1323,8 +1398,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, project_stats, discover, add_projects, create_project, update_project, mark_opened,
-            set_onboarded, save_settings, notify_os, notify_get, notify_ready, notify_close, create_note, pty_spawn, pty_write, pty_resize, pty_kill, chat_spawn, chat_send, chat_control, chat_kill, chat_undo, chat_history,
+            get_state, release_notes, project_stats, discover, add_projects, create_project, update_project, mark_opened,
+            set_onboarded, save_settings, notify_os, notify_get, notify_ready, notify_close, create_note, pty_spawn, pty_write, pty_resize, pty_kill, chat_spawn, chat_send, chat_control, chat_kill, chat_undo, chat_history, agents_history, agent_log, search_conversations, project_subagents,
             list_sessions, list_dir, read_data_url, read_text, write_text, save_capture, copy_into, open_path,
             git_info, git_diff, git_sync, git_fetch, list_previews, get_preview, delete_preview, add_preview, open_url_window,
             pick_folder, pick_file, save_file, export_projects, import_zip, archive_project, restore_project,

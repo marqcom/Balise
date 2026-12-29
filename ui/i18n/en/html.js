@@ -20,4 +20,5 @@ Object.assign(I18N.dict.en, {
   'Aperçu': 'Preview',
   'Fichiers': 'Files',
   'Clic : aperçu · Double-clic ou glisser : insère le chemin dans la session · Dépose des fichiers ici pour les copier dans le projet.': 'Click: preview · Double-click or drag: insert the path into the session · Drop files here to copy them into the project.',
+  'Ouvertes': 'Open',
 });

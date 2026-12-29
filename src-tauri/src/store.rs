@@ -23,6 +23,8 @@ pub struct Project {
     pub parent_id: String,
     /// Icône courte (nom d'icône de l'interface) ; vide = initiales.
     pub icon: String,
+    /// Logo du projet : petite image PNG en data URL (réduite par l'interface), prioritaire sur l'icône ; vide = aucun.
+    pub logo: String,
     /// Échéance du projet (AAAA-MM-JJ).
     pub due: Option<String>,
     /// Machines (hôtes SSH) liées au projet.
@@ -37,6 +39,8 @@ pub struct Space {
     pub name: String,
     pub color: String,
     pub order: i32,
+    /// Logo de l'espace (même format que celui d'un projet) ; vide = initiale.
+    pub logo: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -97,8 +101,15 @@ pub struct Settings {
     pub chat_mode: String,
     /// L'utilisateur a lu l'avertissement du mode « Tout autoriser ».
     pub chat_bypass_ok: bool,
+    /// Modèle et effort choisis dans le chat, repris par les nouvelles sessions (vide = réglage de Claude Code).
+    pub chat_model: String,
+    pub chat_effort: String,
     /// Fermer la fenêtre la réduit dans la zone de notification (les automatisations continuent).
     pub keep_running: bool,
+    /// Sessions ouvertes à la fermeture : « ask » (proposer), « always » (rouvrir) ou « never ».
+    pub reopen: String,
+    /// Dernière version dont les nouveautés ont été présentées (vide = jamais).
+    pub seen_version: String,
     /// Langue choisie : « » (automatique, selon le système), « fr » ou « en ».
     pub language: String,
     /// Dernière langue effective de l'interface (utilisée avant son affichage).
@@ -128,7 +139,11 @@ impl Default for Settings {
             session_view: "chat".into(),
             chat_mode: "default".into(),
             chat_bypass_ok: false,
+            chat_model: String::new(),
+            chat_effort: String::new(),
             keep_running: true,
+            reopen: "ask".into(),
+            seen_version: String::new(),
             language: String::new(),
             last_lang: String::new(),
         }
@@ -273,7 +288,7 @@ impl Store {
             }
             for (i, n) in names.iter().enumerate() {
                 if !s.spaces.iter().any(|x| x.name.eq_ignore_ascii_case(n)) {
-                    s.spaces.push(Space { id: new_id(), name: n.clone(), color: COLORS[i % COLORS.len()].into(), order: i as i32 });
+                    s.spaces.push(Space { id: new_id(), name: n.clone(), color: COLORS[i % COLORS.len()].into(), order: i as i32, ..Default::default() });
                 }
             }
             for p in s.projects.iter_mut() {

@@ -1,33 +1,31 @@
-**Balise 4.3.0**
+**Balise 4.4.0**
 
-- **Choose your AI from the first launch.** A welcome screen presents every connection side by side: subscription, API keys (DeepSeek, OpenRouter, Kimi, GLM…), Ollama, Codex, Gemini CLI, Mistral Vibe, OpenCode… If the tool a connection needs is missing, Balise offers to install it for you (official installer, no administrator rights).
-- **"Allow everything" mode in the chat.** The AI can finish its task without asking for permission. A warning is shown the first time, and the mode is remembered.
-- **AI requests appear above the input box**, with shortcuts: **Enter** to allow, **Ctrl+Enter** to always allow, **Esc** to refuse, **1–9** to pick an answer.
-- **Notifications in Balise's colors** when a long task finishes or the AI is waiting for you. Click one to go back to the right conversation.
-- **Switch model mid-conversation**, or start a session with another connection, from the bottom of the chat.
-- **Git in one click** on the project page: "Save and send", "Send N versions", "Get N updates", with clear error messages.
-- **Full list of previews**, with search, when the AI has generated many of them.
-- **Copy from the chat**: select text with the mouse, Ctrl+C, and right-click (Copy, Copy the whole message, Select all).
-- **Report a problem** (account menu, Settings, command palette): opens a pre-filled GitHub issue with the useful technical details, and no personal data.
-- Fixed: "Show in folder" opened "Documents" when the path contained a space.
-- Fixed: the chat input box did not grow with long messages.
-- Fixed: a burst of generated documents covered the screen with notifications. They are now grouped, with at most 4 on screen.
-- Fixed: the Stop button was hard to read in dark mode.
+- **Switch between sessions in one click.** The "Open" list in the sidebar shows every running session with its project and space. **Ctrl+1 to 9** (⌘ on Mac) jumps straight to one.
+- **Search all your conversations**, from the Conversations page or Ctrl+K. Accents don't matter, and a click opens the conversation at the right place.
+- **Pick up where you left off.** At startup, Balise can reopen the sessions that were open: ask, always or never, in Settings › Terminal and preview.
+- **See the agents at work.** The "Agents" button in the chat shows what each agent is doing, its result and its history, and lets you stop it.
+- **Let the AI manage your machines.** From a machine's page, start an AI that works on it over SSH. It asks for your permission before acting.
+- **Live tokens, context and quota** in the chat, and the time of each message.
+- **Model and effort in one menu**, at the bottom of the chat. Your choice is remembered.
+- **Logos** for your spaces and projects.
+- **Chat without the mouse**: commands such as /usage, menus and permissions all work from the keyboard.
+- **What's new window** after each update, also available in Settings › About.
+- Fixed: the chat did not follow the answer as it was being written.
+- Fixed: a project exported on Windows and imported on Mac or Linux got a wrong folder name.
 
 ---
 
-- **Choisis ton IA dès le premier lancement.** Un écran d'accueil présente toutes les connexions côte à côte : abonnement, clés API (DeepSeek, OpenRouter, Kimi, GLM…), Ollama, Codex, Gemini CLI, Mistral Vibe, OpenCode… Si l'outil nécessaire à une connexion manque, Balise propose de l'installer pour toi (installateur officiel, sans droits administrateur).
-- **Mode « Tout autoriser » dans le chat.** L'IA peut aller au bout de sa tâche sans demander d'autorisation. Un avertissement s'affiche la première fois, et le mode est retenu.
-- **Les demandes de l'IA s'affichent au-dessus de la zone de saisie**, avec des raccourcis : **Entrée** pour autoriser, **Ctrl+Entrée** pour toujours autoriser, **Échap** pour refuser, **1 à 9** pour choisir une réponse.
-- **Notifications aux couleurs de Balise** quand une longue tâche se termine ou que l'IA attend ta réponse. Un clic ramène sur la bonne conversation.
-- **Change de modèle en pleine conversation**, ou ouvre une session avec une autre connexion, depuis le bas du chat.
-- **Git en un clic** sur la page du projet : « Enregistrer et envoyer », « Envoyer N versions », « Récupérer N nouveautés », avec des messages d'erreur clairs.
-- **Liste complète des aperçus**, avec une recherche, quand l'IA en a généré beaucoup.
-- **Copie depuis le chat** : sélection à la souris, Ctrl+C, et clic droit (Copier, Copier tout le message, Tout sélectionner).
-- **Signaler un problème** (menu du compte, Réglages, palette de commandes) : ouvre un ticket GitHub déjà rempli avec les infos techniques utiles, sans aucune donnée personnelle.
-- Corrigé : « Afficher dans le dossier » ouvrait « Documents » quand le chemin contenait un espace.
-- Corrigé : la zone de saisie du chat ne s'agrandissait pas pour les longs messages.
-- Corrigé : une rafale de documents générés couvrait l'écran de notifications. Elles sont maintenant regroupées, 4 au maximum à l'écran.
-- Corrigé : le bouton Arrêter était peu lisible en mode sombre.
+- **Passe d'une session à l'autre en un clic.** La liste « Ouvertes », dans la barre de gauche, montre chaque session en cours avec son projet et son espace. **Ctrl+1 à 9** (⌘ sur Mac) y va directement.
+- **Cherche dans toutes tes conversations**, depuis la page Conversations ou avec Ctrl+K. Les accents ne comptent pas, et un clic ouvre la conversation au bon endroit.
+- **Reprends où tu en étais.** Au démarrage, Balise peut rouvrir les sessions qui étaient ouvertes : demander, toujours ou jamais, dans Réglages › Terminal et aperçu.
+- **Vois les agents au travail.** Le bouton « Agents » du chat montre ce que fait chaque agent, son résultat et son historique, et permet de l'arrêter.
+- **Confie tes machines à l'IA.** Depuis la page d'une machine, lance une IA qui travaille dessus par SSH. Elle te demande l'autorisation avant d'agir.
+- **Tokens, contexte et quota en direct** dans le chat, et l'heure de chaque message.
+- **Modèle et effort dans un seul menu**, en bas du chat. Ton choix est retenu.
+- **Des logos** pour tes espaces et tes projets.
+- **Le chat sans la souris** : les commandes comme /usage, les menus et les autorisations se pilotent au clavier.
+- **Une fenêtre « Quoi de neuf »** après chaque mise à jour, à retrouver dans Réglages › À propos.
+- Corrigé : le chat ne suivait pas la réponse pendant qu'elle s'écrivait.
+- Corrigé : un projet exporté sous Windows puis importé sur Mac ou Linux recevait un mauvais nom de dossier.
 
 Install or update: see the README (one command on macOS, Windows and Linux). Already installed? Balise offers the update by itself.

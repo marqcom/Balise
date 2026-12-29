@@ -263,9 +263,11 @@ function showMenu(anchor, items, opts = {}) {
     if (it.html) { const h = el(it.html); m.append(h); it.setup && it.setup(h); continue; }
     const b = el(`<button class="mi ${it.danger ? 'danger' : ''} ${it.on ? 'on' : ''}">${it.app ? `<span class="appi" style="background:${it.app[0]}">${esc(it.app[1])}</span>` : it.icon ? ico(it.icon) : ''}<span class="t">${esc(it.text)}${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>${it.k ? `<span class="k">${esc(it.k)}</span>` : ''}</button>`);
     if (it.disabled) b.disabled = true;
-    b.onclick = () => { hideMenu(); it.run(); };
+    b.onclick = () => { const back = menuBack; hideMenu(); back?.focus(); it.run(); };
     m.append(b);
   }
+  menuBack = opts.back || null;
+  if (opts.keys) menuSel(m.querySelector('.mi.on') || m.querySelector('.mi'));
   m.classList.add('show');
   const mw = m.offsetWidth, mh = m.offsetHeight;
   let x, y;
@@ -278,6 +280,17 @@ function showMenu(anchor, items, opts = {}) {
   m.style.top = Math.max(8, Math.min(innerHeight - mh - 8, y)) + 'px';
 }
 function hideMenu() { $('#menu').classList.remove('show'); }
+/* Menus au clavier : ↑ ↓ pour choisir, Entrée pour valider, Échap pour fermer (`back` : champ qui reprend la main). */
+let menuBack = null;
+function menuSel(b) { $$('#menu .mi.sel').forEach((x) => x.classList.remove('sel')); b?.classList.add('sel'); b?.scrollIntoView({ block: 'nearest' }); }
+function menuKey(e) {
+  const items = $$('#menu .mi:not(:disabled)'); const i = items.findIndex((b) => b.classList.contains('sel'));
+  if (e.key === 'ArrowDown') menuSel(items[(i + 1) % items.length]);
+  else if (e.key === 'ArrowUp') menuSel(items[i <= 0 ? items.length - 1 : i - 1]);
+  else if (e.key === 'Enter' && i >= 0) items[i].click();
+  else return false;
+  return true;
+}
 function showPop(anchor, html, setup) {
   const p = $('#pop'); p.innerHTML = html; hydrate(p); p.classList.add('show');
   const r = anchor.getBoundingClientRect();
@@ -377,10 +390,11 @@ function initSplitter() {
   h.ondblclick = () => { w = 440; r.setProperty('--insp-w', '440px'); LS.set('inspW', w); fitActive(); layoutStage(); };
 }
 function setView(v) {
+  if (v !== 'work') hideAgents();
   S.view = v;
   $$('.nv').forEach((b) => b.classList.toggle('on', b.dataset.view === v && (v !== 'work' || !S.activeId)));
   $$('.view').forEach((x) => x.classList.toggle('on', x.id === 'view-' + v));
-  renderCrumb();
+  renderCrumb(); renderOpen();
   if (v === 'work') requestAnimationFrame(() => { fitActive(); layoutStage(); });
   if (v === 'env') renderEnv();
   if (v === 'settings') renderSettings();
@@ -417,7 +431,7 @@ async function selectProject(id) {
   const p = ctxOf(id); if (!p) return;
   const changed = S.activeId !== id;
   S.activeId = id; LS.set('active', id); S.unread[id] = 0;
-  if (changed) { S.ex = { hidden: S.ex.hidden, open: new Set(), sel: null }; S.noteEdit = false; }
+  if (changed) { hideAgents(); S.ex = { hidden: S.ex.hidden, open: new Set(), sel: null }; S.noteEdit = false; }
   renderProjects(); renderCrumb(); renderTabs(); showCurrent();
   loadPreviews();
   renderIPanel();
@@ -501,11 +515,51 @@ function osNotify(n) {
 }
 listen('notify-open', (e) => {
   const t = notifyTabs.get(e.payload); if (!t || !S.tabs.includes(t)) return;
-  selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent();
+  goTab(t);
 });
 function currentTab() { const t = S.activeTab[S.activeId]; return t && S.tabs.includes(t) ? t : null; }
 function tabName(t) { return t.customTitle || t.title; }
+/** Affiche une session ouverte, quel que soit son projet. */
+function goTab(t) {
+  if (!S.tabs.includes(t)) return;
+  S.activeTab[t.projectId] = t;
+  if (S.activeId !== t.projectId) selectProject(t.projectId);
+  setView('work'); renderTabs(); showCurrent();
+}
+/** « Espace › Projet » d'une session ou d'une conversation. */
+function whereLabel(pid) { const p = ctxOf(pid || 'free'); return p ? [isPseudo(p) ? '' : pathLabel(p), p.name].filter(Boolean).join(' › ') : ''; }
+const openTabs = () => S.tabs.filter((t) => t.alive);
+/** État d'une session ouverte : attend une réponse, travaille, a terminé sans avoir été relue. */
+const tabState = (t) => (t.chat?.pend.length ? 'wait' : t.busy || agentsRunning(t).length ? 'busy' : t.fresh ? 'fresh' : '');
+const TAB_STATES = { wait: 'attend ta réponse', busy: 'l’IA travaille', fresh: 'terminé, à lire' };
+/** Sessions ouvertes de tous les projets, dans la barre latérale : un clic (ou Ctrl+1 à 9) pour passer de l'une à l'autre. */
+let openSig = '';
+function renderOpen() {
+  const box = $('#olist'); if (!box) return;
+  const list = openTabs(); const cur = S.view === 'work' ? currentTab() : null;
+  $('#open-sect').classList.toggle('hidden', !list.length && !S.toReopen?.length);
+  rememberTabs();
+  const html = list.map((t, i) => {
+    const p = ctxOf(t.projectId); const st = tabState(t); const na = agentsRunning(t).length; const where = [na ? trn(na, '{n} agent', '{n} agents') : '', whereLabel(t.projectId)].filter(Boolean).join(' · ');
+    const key = i < 9 ? (IS_MAC ? '⌘' : 'Ctrl+') + (i + 1) : '';
+    const tip = [tabName(t), where, st && tr(TAB_STATES[st]), key].filter(Boolean).join(' · ');
+    const ic = t.kind === 'shell' || t.kind === 'ssh' || isPseudo(p) ? `<span class="picon" style="width:26px;height:26px;border-radius:8px;background:${esc(p?.color || '#475569')}">${svg(t.kind === 'shell' ? 'term' : t.kind === 'ssh' ? 'server' : p?.pseudo === 'organizer' ? 'spark' : 'chat')}</span>` : projIcon(p || {}, 26);
+    return `<div class="osess ${t === cur ? 'on' : ''}" data-i="${i}" role="button" title="${esc(tip)}"><span class="oi">${ic}${st ? `<i class="os ${st}"></i>` : ''}</span><span class="tx"><b>${esc(tabName(t))}</b><small>${esc(where)}</small></span>${key ? `<kbd>${i + 1}</kbd>` : ''}<button class="x" title="${tr('Fermer')}">${svg('x')}</button></div>`;
+  }).join('');
+  if (html === openSig) return; // rien de neuf : ne pas reconstruire sous la souris
+  openSig = html; box.innerHTML = html;
+}
+function bindOpen() {
+  const box = $('#olist'); const at = (e) => { const r = e.target.closest('.osess'); return r && openTabs()[+r.dataset.i]; };
+  box.addEventListener('click', (e) => { const t = at(e); if (t) e.target.closest('.x') ? closeTab(t) : goTab(t); });
+  box.addEventListener('auxclick', (e) => { const t = at(e); if (t && e.button === 1) closeTab(t); });
+  box.addEventListener('contextmenu', (e) => { const t = at(e); if (!t) return; e.preventDefault(); showMenu({ x: e.clientX, y: e.clientY }, [
+    { icon: 'edit', text: tr('Renommer…'), run: async () => { const n = await promptBox(tr('Renommer l’onglet'), tabName(t)); if (n) { t.customTitle = n; renderTabs(); } } },
+    { icon: 'x', text: tr('Fermer'), run: () => closeTab(t) },
+  ]); });
+}
 function renderTabs() {
+  renderOpen();
   const bar = $('#tabsbar'); bar.innerHTML = '';
   const p = active();
   if (!p) return;
@@ -518,7 +572,7 @@ function renderTabs() {
     const kindIco = t.kind === 'shell' ? 'term' : t.kind === 'ssh' ? 'server' : null;
     const b = el(`<div class="tab ${t === cur ? 'on' : ''}" title="${esc(t.osTitle || tabName(t))}">
       ${kindIco ? ico(kindIco) : `<span class="st ${!t.alive ? 'dead' : t.busy ? 'busy' : ''}"></span>`}
-      <span class="tn">${esc(tabName(t))}</span><button class="x" title="${tr('Fermer (Ctrl+Maj+W)')}">${svg('x')}</button></div>`);
+      <span class="tn">${esc(tabName(t))}</span>${t.fresh ? '<span class="pipf"></span>' : ''}<button class="x" title="${tr('Fermer (Ctrl+Maj+W)')}">${svg('x')}</button></div>`);
     b.onclick = (e) => { if (e.target.closest('.x')) return closeTab(t); S.activeTab[S.activeId] = t; renderTabs(); showCurrent(); };
     b.ondblclick = async () => { const n = await promptBox(tr('Renommer l’onglet'), tabName(t)); if (n) { t.customTitle = n; renderTabs(); } };
     b.onauxclick = (e) => { if (e.button === 1) closeTab(t); };
@@ -537,19 +591,22 @@ function renderTabs() {
     bar.append(add);
   }
   bar.append(el('<div class="grow"></div>'));
-  if (!archived && cur && p.pseudo !== 'machine') {
+  if (!archived && cur && p.host !== 'local') {
     const res = el(`<button class="btn">${ico('history')}${tr('Reprendre')}<span class="caret">${svg('chev')}</span></button>`);
     res.onclick = () => resumeMenu(res);
     const nw = el(`<button class="btn pri" data-tip="${tr('Ctrl+Maj+T')}">${ico('plus')}${tr('Nouvelle session')}</button>`);
     nw.onclick = () => openTab('claude');
-    bar.append(res, nw);
+    const ag = el(`<button class="btn" id="btn-agents" data-tip="${tr('Agents de ce projet')} (Alt+3)">${ico('bot')}${tr('Agents')}<span class="agc hidden"></span><span class="caret">${svg('chev')}</span></button>`);
+    ag.onclick = () => toggleAgents();
+    bar.append(ag, res, nw);
+    agentPip();
   }
   tabs.scrollLeft = 1e5;
 }
 function newTabItems() {
   const hosts = (S.env?.ssh?.hosts || []).filter((h) => !h.pattern);
   const cx = active();
-  if (cx?.pseudo === 'machine') return cx.host === 'local' ? [{ icon: 'term', text: tr('Nouveau terminal'), run: () => openTab('shell') }] : [{ icon: 'server', text: tr('Nouveau terminal sur {host}', { host: cx.host }), run: () => openTab('ssh', { host: cx.host }) }, { icon: 'term', text: tr('Terminal sur cet ordinateur'), run: () => openTab('shell') }];
+  if (cx?.pseudo === 'machine') return cx.host === 'local' ? [{ icon: 'term', text: tr('Nouveau terminal'), run: () => openTab('shell') }] : [{ icon: 'spark', text: tr('Lancer l’IA sur {host}', { host: cx.host }), k: tr('Ctrl+Maj+T'), run: () => openTab('claude') }, { icon: 'server', text: tr('Nouveau terminal sur {host}', { host: cx.host }), run: () => openTab('ssh', { host: cx.host }) }, { icon: 'term', text: tr('Terminal sur cet ordinateur'), run: () => openTab('shell') }];
   const provs = S.providers.filter((x) => x.enabled && x.id !== activeProvider()?.id);
   const ags = S.agents.filter((a) => !a.project_id || a.project_id === S.activeId);
   return [
@@ -580,7 +637,14 @@ async function resumeMenu(anchor) {
 async function openTab(kind, opts = {}) {
   const p = active(); if (!p) return toast(tr('Choisis d’abord un projet.'), 'info');
   if (p.status === 'archivé') return toast(tr('Ce projet est archivé : restaure-le d’abord.'), 'info');
-  if (p.pseudo === 'machine' && kind !== 'shell' && kind !== 'ssh') { if (p.host === 'local') kind = 'shell'; else { kind = 'ssh'; opts = { ...opts, host: p.host }; } }
+  if (p.pseudo === 'machine' && !['shell', 'ssh', 'ssh-setup'].includes(kind)) {
+    if (p.host === 'local') kind = 'shell';
+    else if (!opts.ready) {
+      const go = () => { selectProject(p.id); openTab(kind, { ...opts, ready: true }); };
+      if (!(await machineReady(p.host, go))) return;
+      if (S.activeId !== p.id) return; // parti ailleurs pendant la vérification
+    }
+  }
   if (S.view !== 'work') setView('work');
   {
     const agent = opts.agentId ? S.agents.find((a) => a.id === opts.agentId) : null;
@@ -607,7 +671,7 @@ async function openTab(kind, opts = {}) {
   const provider = providerOf(agent?.provider_id || opts.providerId);
   const ai = provider?.name || tr('Session');
   const title = agent ? agent.name : opts.title ? opts.title.slice(0, 40) : { claude: ai, continue: tr('Reprise'), resume: tr('Reprise'), shell: tr('Terminal'), ssh: opts.host || 'SSH' }[kind];
-  const tab = { id: null, projectId: p.id, kind, title, taskId: opts.taskId || null, sessionId: opts.resume || null, term, fit, pane, alive: true, busy: false, busySince: 0, started: Date.now(), agent, provider: kind === 'shell' || kind === 'ssh' ? null : provider };
+  const tab = { id: null, projectId: p.id, kind: kind === 'ssh-setup' ? 'ssh' : kind, onExit: opts.onExit, title, taskId: opts.taskId || null, sessionId: opts.resume || null, term, fit, pane, alive: true, busy: false, busySince: 0, started: Date.now(), agent, provider: kind === 'shell' || kind.startsWith('ssh') ? null : provider };
   S.tabs.push(tab); S.activeTab[p.id] = tab;
   renderTabs(); showCurrent();
   term.open(host);
@@ -657,7 +721,7 @@ function onPtyData({ id, data }) {
     if (long && hidden && S.settings.notify !== false) {
       const p = ctxOf(t.projectId);
       const msg = t.agent ? tr('{ai} a terminé dans « {name} »', { ai: t.agent.name, name: p?.name }) : tr('Tâche terminée dans « {name} »', { name: p?.name });
-      toast(msg, 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      toast(msg, 'ok', () => goTab(t));
       osNotify({ kind: 'done', title: t.agent ? tr('{ai} a terminé', { ai: t.agent.name }) : tr('Tâche terminée'), tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
@@ -670,31 +734,31 @@ function onPtyExit({ id, code }) {
   t.term.write(`\r\n\x1b[90m${code != null ? tr('— Session terminée (code {code}). Ferme l’onglet ou relance-la. —', { code }) : tr('— Session terminée. Ferme l’onglet ou relance-la. —')}\x1b[0m\r\n`);
   renderTabs(); renderProjects(); renderTermFoot(t);
   if (t.taskId) reloadTasks().then(refreshTaskViews);
+  t.onExit?.(t);
 }
 /** Barre d'état discrète sous le terminal : connexion, agent, modèle, contexte. */
 function renderTermFoot(t) {
   const f = t.pane.querySelector('.tfoot'); if (!f) return;
-  if (t.kind === 'shell' || t.kind === 'ssh') { f.innerHTML = `<span class="tf">${svg(t.kind === 'ssh' ? 'server' : 'term')}${esc(t.kind === 'ssh' ? t.title : S.settings.shell_cmd || (OS_NAME === 'Windows' ? 'PowerShell' : 'Terminal'))}</span><span class="grow"></span><span class="tf dim">${esc(ctxOf(t.projectId)?.path || '')}</span>`; return; }
+  if (t.kind === 'shell' || t.kind === 'ssh') { f.innerHTML = `<span class="tf">${svg(t.kind === 'ssh' ? 'server' : 'term')}${esc(t.kind === 'ssh' ? t.title : S.settings.shell_cmd || (OS_NAME === 'Windows' ? 'PowerShell' : 'Terminal'))}</span><span class="grow"></span><span class="tf dim">${esc(ctxOf(t.projectId)?.pseudo === 'machine' ? '' : ctxOf(t.projectId)?.path || '')}</span>`; return; }
   // Statut remonté par Claude Code, seulement s'il date de cette session (pas d'une session précédente du projet).
   const raw = t.provider?.kind === 'cli' || t.isChat ? null : sessionStatus(t.projectId);
   const st = raw && new Date(raw.at).getTime() >= (t.started || 0) - 5000 ? raw : null;
-  const cw = t.isChat ? t.chat?.ctx : st?.context_window?.used_percentage;
-  const model = (t.isChat && t.chat?.model) || st?.model?.display_name || t.agent?.model || t.provider?.model || '';
+  const cw = t.isChat ? null : st?.context_window?.used_percentage; // en chat, le modèle et le contexte sont dans la zone de saisie
+  const model = t.isChat ? '' : st?.model?.display_name || t.agent?.model || t.provider?.model || '';
   const cost = t.isChat && t.chat?.apiKey && t.chat.cost ? `<span class="tf" data-tip="${tr('Coût de la conversation (clé API)')}">${svg('gauge')}${esc(t.chat.cost.toLocaleString(I18N.locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }))}</span>` : '';
   const prov = t.provider || (t.isChat ? providerOf(null) : null);
-  // Dans le chat, connexion et modèle sont des boutons : changer de modèle en cours de route, ou de connexion.
+  // Dans le chat, la connexion est un bouton : nouvelle session avec une autre IA.
   const tag = t.isChat ? 'button' : 'span';
   f.innerHTML = `<${tag} class="tf conn ${t.isChat ? 'tfb' : ''}" data-a="conn" ${t.isChat ? `data-tip="${tr('Changer de connexion IA')}"` : ''}><span class="cdot ${t.alive ? '' : 'off'}"></span>${esc(prov?.name || tr('IA'))}${t.isChat ? svg('chev') : ''}</${tag}>
     ${t.agent ? `<span class="tf">${svg('bot')}${esc(t.agent.name)}</span>` : ''}
-    ${model || t.isChat ? `<${tag} class="tf ${t.isChat ? 'tfb' : ''}" data-a="model" ${t.isChat ? `data-tip="${tr('Changer de modèle')}"` : ''}>${svg('spark')}${esc(prettyModel(model) || tr('Modèle'))}${t.isChat ? svg('chev') : ''}</${tag}>` : ''}
+    ${model ? `<span class="tf">${svg('spark')}${esc(prettyModel(model))}</span>` : ''}
     <span class="grow"></span>
     ${cost}
     ${cw != null && t.alive ? `<span class="tf ctx" data-tip="${tr('Contexte utilisé par la conversation')}"><span class="mini"><i style="width:${Math.min(100, cw)}%"></i></span>${fmtPct(Math.round(cw))}</span>` : ''}
-    <span class="tf dim">${esc(ctxOf(t.projectId)?.path || '')}</span>`;
+    <span class="tf dim">${esc(ctxOf(t.projectId)?.pseudo === 'machine' ? tr('agit sur {name} par SSH', { name: ctxOf(t.projectId).name }) : ctxOf(t.projectId)?.path || '')}</span>`;
   if (t.isChat) {
     hydrate(f);
     f.querySelector('[data-a=conn]').onclick = (e) => chatConnMenu(t, e.currentTarget);
-    f.querySelector('[data-a=model]').onclick = (e) => chatModelMenu(t, e.currentTarget);
   }
 }
 /** « claude-opus-4-7[1m] » → « Opus 4.7 » ; les autres noms restent tels quels. */
@@ -702,21 +766,6 @@ function prettyModel(m) {
   const x = String(m || '').match(/^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)/i);
   if (!x) return String(m || '');
   return x[1][0].toUpperCase() + x[1].slice(1).toLowerCase() + ' ' + x[2] + (x[3] ? '.' + x[3] : '');
-}
-function chatModelMenu(t, anchor) {
-  const prov = t.provider || providerOf(null);
-  const cur = t.chat?.model || '';
-  const claude = !prov || prov.kind === 'claude' || prov.kind === 'anthropic';
-  const opts = claude
-    ? [['opus', 'Opus', tr('Le plus capable, pour les tâches complexes')], ['sonnet', 'Sonnet', tr('Rapide et très bon, pour la plupart des tâches')], ['haiku', 'Haiku', tr('Le plus rapide et le plus économe')]]
-    : [...new Set([prov.model, prov.small_model].filter(Boolean))].map((m) => [m, m, m === prov.model ? tr('Modèle principal de la connexion') : tr('Modèle rapide de la connexion')]);
-  const isCur = (k) => cur && (cur === k || cur.toLowerCase().includes('-' + k.toLowerCase() + '-'));
-  showMenu(anchor, [
-    { label: tr('Modèle · s’applique aux prochains messages') },
-    ...opts.map(([k, name, sub]) => ({ icon: 'spark', text: name, sub, on: isCur(k), run: () => t.chat.setModel(k) })),
-    '-',
-    { icon: 'edit', text: tr('Autre modèle…'), run: async () => { const m = await promptBox(tr('Autre modèle'), cur, tr('Nom exact du modèle')); if (m) t.chat.setModel(m); } },
-  ]);
 }
 function chatConnMenu(t, anchor) {
   const prov = t.provider || providerOf(null);
@@ -734,6 +783,7 @@ function showCurrent() {
   $('#terms').classList.toggle('on', !!cur);
   $('#terms').classList.toggle('chatmode', !!cur?.isChat);
   $('#home').classList.toggle('on', !cur);
+  if (cur?.fresh && S.view === 'work') { cur.fresh = false; renderTabs(); }
   if (!p) renderWelcome();
   $('#work').classList.toggle('noctx', !p || p.pseudo === 'machine' || p.pseudo === 'organizer');
   if (cur) requestAnimationFrame(() => { if (cur.chat) return cur.chat.focus(); try { cur.fit.fit(); } catch {} cur.term.focus(); });
@@ -777,8 +827,8 @@ async function loadHome(p) {
   if (!p) return;
   const id = p.id;
   renderHome();
-  if (p.pseudo === 'machine' || p.pseudo === 'organizer') return;
-  if (p.pseudo === 'free') { S.home[id] = { sessions: await invoke('list_sessions', { path: p.path }).catch(() => []) }; if (S.activeId === id) renderHome(); return; }
+  if (p.host === 'local' || p.pseudo === 'organizer') return;
+  if (p.pseudo === 'free' || p.pseudo === 'machine') { S.home[id] = { sessions: await invoke('list_sessions', { path: p.path }).catch(() => []) }; if (S.activeId === id) renderHome(); return; }
   const [sessions, git, note] = await Promise.all([
     invoke('list_sessions', { path: p.path }).catch(() => []),
     p.status === 'archivé' ? Promise.resolve({ is_repo: false, changes: [] }) : invoke('git_info', { path: p.path }).catch(() => ({ is_repo: false, changes: [] })),
@@ -1320,13 +1370,26 @@ function sessionStatus(pid) { return (S.usage?.sessions || []).find((s) => s.pro
 async function refreshUsage() {
   S.usage = await invoke('usage').catch(() => null);
   S.tabs.forEach(renderTermFoot);
+  paintQuota();
+}
+/** Limites du forfait reçues d'une session chat : affichées tout de suite, sans attendre le terminal. */
+function setLiveLimits(rl) {
+  if (!rl.five_hour && !rl.seven_day) return;
+  S.liveLimits = { rate_limits: rl, at: new Date().toISOString() };
+  paintQuota();
+  if ($('#pop').classList.contains('show') && $('#pop .qrow, #pop .qnote')) openQuota();
+}
+function paintQuota() {
+  if (S.liveLimits && !(S.usage?.limits && new Date(S.usage.limits.at) > new Date(S.liveLimits.at))) S.usage = { sessions: [], ...S.usage, limits: S.liveLimits };
   const b = $('#btn-quota'); const L = limits(); const st = sessionStatus(S.activeId);
   if (L?.five) b.innerHTML = `${ring(L.five.left)}<span>${tr('{pct} restant', { pct: `<b>${fmtPct(Math.round(L.five.left))}</b>` })}</span>`;
   else if (st?.context_window?.used_percentage != null) b.innerHTML = `${ring(100 - st.context_window.used_percentage)}<span>${tr('Contexte {pct}', { pct: `<b>${fmtPct(Math.round(st.context_window.used_percentage))}</b>` })}</span>`;
   else b.innerHTML = `${svg('gauge').replace('<svg', '<svg class="ring"')}<span>${tr('Utilisation')}</span>`;
 }
 function openQuota() {
-  const L = limits(); const st = sessionStatus(S.activeId); const p = active();
+  const ch = currentTab()?.chat;
+  const L = limits(); const p = active();
+  const st = ch ? (ch.ctx == null ? null : { context_window: { used_percentage: ch.ctx }, model: { display_name: ch.modelInfo()?.displayName || prettyModel(ch.model) } }) : sessionStatus(S.activeId);
   const row = (x, label) => x ? `<div class="qrow">${ring(x.left, 44, 4)}<div>${tr('{pct} restant', { pct: `<span class="v">${fmtPct(Math.round(x.left))}</span>` })}<small>${label}${x.reset ? ' · ' + tr('réinitialisation {when}', { when: esc(fmtReset(x.reset)) }) : ''}</small></div></div>` : '';
   const cw = st?.context_window; const cost = st?.cost;
   showPop($('#btn-quota'), `<h4>${tr('Utilisation de l’IA')}</h4>
@@ -1381,7 +1444,7 @@ function renderSettings() {
   const s = S.settings; const page = $('#view-settings');
   const theme = s.theme || 'system';
   const langs = [['', tr('Automatique (système)')], ['fr', 'Français'], ['en', 'English']];
-  const keys = [['Ctrl K', 'Palette de commandes (hors terminal)'], ['Ctrl Maj P', 'Palette de commandes (partout)'], ['Ctrl Maj T', 'Lancer l’IA'], ['Ctrl Maj W', 'Fermer l’onglet'], ['Ctrl Tab', 'Onglet suivant'], ['Ctrl Maj B', 'Barre latérale'], ['Ctrl Maj J', 'Inspecteur'], ['Ctrl Maj F', 'Mode focus'], ['Alt 1 et 2', 'Aperçu, Fichiers'], ['Ctrl ,', 'Réglages'], ['Maj Entrée', 'Nouvelle ligne dans la session']];
+  const keys = [['Ctrl K', 'Palette de commandes (hors terminal)'], ['Ctrl Maj P', 'Palette de commandes (partout)'], ['Ctrl Maj T', 'Lancer l’IA'], ['Ctrl Maj W', 'Fermer l’onglet'], ['Ctrl Tab', 'Onglet suivant'], ['Ctrl 1 à 9', 'Passer d’une session ouverte à l’autre'], ['Ctrl Maj M', 'Modèle et effort (chat)'], ['Ctrl Maj B', 'Barre latérale'], ['Ctrl Maj J', 'Inspecteur'], ['Ctrl Maj F', 'Mode focus'], ['Alt 1 et 2', 'Aperçu, Fichiers'], ['Alt 3', 'Agents de ce projet'], ['Ctrl ,', 'Réglages'], ['Maj Entrée', 'Nouvelle ligne dans la session']];
   page.innerHTML = `<div class="page-in">
     <div class="ph"><div><h2>${tr('Réglages')}</h2><p>${tr('Les changements sont enregistrés automatiquement.')}</p></div></div>
     <div class="set-layout">
@@ -1426,6 +1489,8 @@ function renderSettings() {
       <div class="set"><div><h4>${tr('Affichage des sessions')}</h4><p>${tr('Chat : une conversation moderne, avec les actions de l’IA en cartes lisibles et les autorisations en boutons. Terminal : l’affichage d’origine de Claude Code, pour les habitués.')}</p></div>
         <div><div class="seg inline" id="st-view"><button data-v="chat" class="${(s.session_view || 'chat') !== 'terminal' ? 'on' : ''}">${tr('Chat')}</button><button data-v="terminal" class="${s.session_view === 'terminal' ? 'on' : ''}">${tr('Terminal')}</button></div>
         <p class="dim" style="margin:8px 0 0;font-size:12.5px">${tr('S’applique aux nouvelles sessions. Les autres outils en ligne de commande (Codex, Gemini…) restent en terminal.')}</p></div></div>
+      <div class="set"><div><h4>${tr('Au démarrage, rouvrir les sessions')}</h4><p>${tr('Retrouver les conversations qui étaient ouvertes à la fermeture ou avant une mise à jour. L’IA ne reprend pas son travail toute seule : elle attend ton message.')}</p></div>
+        <div><div class="seg inline" id="st-reopen">${[['ask', 'Demander'], ['always', 'Toujours'], ['never', 'Jamais']].map(([v, l]) => `<button data-v="${v}" class="${(s.reopen || 'ask') === v ? 'on' : ''}">${tr(l)}</button>`).join('')}</div></div></div>
       </div>
       <div class="card set-card"><h3>${tr('TERMINAL')}</h3>
       <div class="set"><div><h4>${tr('Couleurs du terminal')}</h4><p>${tr('Le terminal peut suivre le thème de l’interface ou rester sombre.')}</p></div><div><div class="seg inline" id="st-tt"><button data-v="auto" class="${(s.term_theme || 'auto') === 'auto' ? 'on' : ''}">${tr('Suivre le thème')}</button><button data-v="dark" class="${s.term_theme === 'dark' ? 'on' : ''}">${tr('Toujours sombre')}</button></div></div></div>
@@ -1461,7 +1526,7 @@ function renderSettings() {
       <div class="card set-card about-card">
         <div class="about-head"><div class="mark brand-mark"></div><div class="grow"><h4>${esc(appName())} <span class="ver">${esc(S.version)}</span></h4><p id="upd-status" class="dim">${updateStatusText()}</p></div>
           <div class="about-act">${UPDATE.last ? `<button class="btn pri" id="st-upd-go">${ico('download')}${tr('Installer la version {v}', { v: esc(UPDATE.last.version) })}</button>` : ''}<button class="btn ${UPDATE.last ? 'soft' : 'pri'}" id="st-upd">${ico('reload')}${tr('Vérifier les mises à jour')}</button></div></div>
-        <div class="set"><div><h4>${tr('Mises à jour')}</h4><p>${tr('{app} vérifie au démarrage puis toutes les 4 heures. Les mises à jour sont signées : seule une version authentique peut s’installer.', { app: esc(appName()) })}</p></div><div></div></div>
+        <div class="set"><div><h4>${tr('Mises à jour')}</h4><p>${tr('{app} vérifie au démarrage puis toutes les 4 heures. Les mises à jour sont signées : seule une version authentique peut s’installer.', { app: esc(appName()) })}</p></div><div><button class="btn soft" id="st-news">${ico('spark')}${tr('Voir les nouveautés')}</button></div></div>
         <div class="set"><div><h4>${tr('Un problème ?')}</h4><p>${tr('Signale un bug ou propose une idée : un ticket GitHub déjà rempli avec les infos utiles, sans donnée personnelle.')}</p></div><div><button class="btn soft" id="st-report">${ico('alert')}${tr('Signaler un problème')}</button></div></div>
         <div class="set"><div><h4>${tr('Code source et licence')}</h4><p>${tr('Logiciel libre sous licence GPL-3.0. Aucune télémétrie.')}</p></div><div><button class="btn soft" id="st-src">${ico('code')}GitHub</button></div></div>
       </div>
@@ -1470,6 +1535,7 @@ function renderSettings() {
   hydrate(page);
   showSetSec(setTab());
   $$('.set-nav button', page).forEach((b) => (b.onclick = () => { LS.set('setTab', b.dataset.sec); showSetSec(b.dataset.sec); }));
+  $('#st-news').onclick = async () => { if (!await openNews()) toast(tr('Pas de note pour cette version.'), 'info'); };
   $('#st-report').onclick = openReport;
   $('#st-src').onclick = () => invoke('open_path', { target: 'https://github.com/marqcom/Balise', reveal: false }).catch(() => {});
   $('#st-upd-go') && ($('#st-upd-go').onclick = () => showUpdate(UPDATE.last, true));
@@ -1477,7 +1543,7 @@ function renderSettings() {
   $('#st-side').onclick = (e) => { e.preventDefault(); toggleSide(); renderSettings(); };
   $('#st-insp').onclick = (e) => { e.preventDefault(); toggleInsp(); renderSettings(); };
   $('#st-notify').onclick = (e) => { e.preventDefault(); s.notify = s.notify === false; saveSettingsSoon(); renderSettings(); };
-  const bind = (id, key, num) => { $(id).onchange = (e) => { s[key] = num ? +e.target.value || s[key] : e.target.value.trim(); saveSettingsSoon(); if (key === 'font_size') { S.tabs.forEach((t) => (t.term.options.fontSize = s.font_size)); fitActive(); } }; };
+  const bind = (id, key, num) => { $(id).onchange = (e) => { s[key] = num ? +e.target.value || s[key] : e.target.value.trim(); saveSettingsSoon(); if (key === 'font_size') { S.tabs.forEach((t) => { if (t.term) t.term.options.fontSize = s.font_size; }); fitActive(); } }; };
   bind('#st-font', 'font_size', true); bind('#st-shell', 'shell_cmd');
   bind('#st-vault', 'vault_path'); bind('#st-sub', 'vault_projects_dir'); bind('#st-arch', 'archive_dir'); bind('#st-port', 'mcp_port', true);
   $('#st-vault-p').onclick = async () => { const f = await call('pick_folder'); if (f) { s.vault_path = f; saveSettingsSoon(); renderSettings(); } };
@@ -1493,6 +1559,7 @@ function renderSettings() {
   $('#st-user').onchange = (e) => { s.user_name = e.target.value.trim(); saveSettingsSoon(); renderMe(); };
   $('#st-logo').onclick = async () => { const f = await call('pick_file', { name: 'Image', exts: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }); if (!f) return; s.logo = await call('save_logo', { src: f }); saveSettingsSoon(); await applyBrand(); renderSettings(); };
   $('#st-logo-reset') && ($('#st-logo-reset').onclick = async () => { s.logo = ''; saveSettingsSoon(); await applyBrand(); renderSettings(); });
+  $$('#st-reopen button').forEach((b) => (b.onclick = () => { s.reopen = b.dataset.v; saveSettingsSoon(); renderSettings(); }));
   $$('#st-view button').forEach((b) => (b.onclick = () => { s.session_view = b.dataset.v; saveSettingsSoon(); renderSettings(); }));
   $$('#st-tt button').forEach((b) => (b.onclick = () => { s.term_theme = b.dataset.v; saveSettingsSoon(); applyTermTheme(); renderSettings(); }));
   $$('#st-lang button').forEach((b) => (b.onclick = () => { s.language = b.dataset.v; saveSettingsSoon(); setLang(s.language); invoke('set_ui_lang', { lang: I18N.lang }).catch(() => {}); relocalize(); }));
@@ -1598,7 +1665,7 @@ function openDelete(p) {
 function paletteItems() {
   const p = active(); const t = currentTab(); const arch = p?.status === 'archivé';
   const acts = [
-    p && !arch && p.pseudo !== 'machine' && { icon: 'spark', text: tr('Lancer l’IA'), k: tr('Ctrl Maj T'), run: () => openTab('claude') },
+    p && !arch && p.host !== 'local' && { icon: 'spark', text: tr('Lancer l’IA'), k: tr('Ctrl Maj T'), run: () => openTab('claude') },
     p && !arch && !isPseudo(p) && { icon: 'history', text: tr('Reprendre la dernière conversation'), run: () => openTab('continue') },
     p && !arch && !isPseudo(p) && { icon: 'plus', text: tr('Nouvelle tâche'), run: () => openTaskEditor({ project_id: p.id, status: 'todo' }) },
     p && !arch && { icon: 'term', text: tr('Ouvrir un terminal'), run: () => openTab('shell') },
@@ -1635,20 +1702,22 @@ function paletteItems() {
     { icon: 'link', text: tr('Choisir une IA'), run: openWelcome },
   ].filter(Boolean);
   const sshs = machineList().map((m) => ({ icon: m.local ? 'laptop' : 'server', text: m.local ? tr('Cet ordinateur (terminal)') : tr('Machine {name}', { name: m.name }), run: () => { selectProject('machine:' + m.name); setView('work'); } }));
+  const opened = openTabs().map((x, i) => ({ icon: x.kind === 'shell' || x.kind === 'ssh' ? 'term' : 'chat', text: tabName(x), k: whereLabel(x.projectId) + (i < 9 ? ' · ' + (IS_MAC ? '⌘' : 'Ctrl+') + (i + 1) : ''), run: () => goTab(x) }));
   const projects = S.projects.filter((x) => x.status !== 'archivé').sort((a, b) => (lastActivity(b) || '').localeCompare(lastActivity(a) || ''))
     .map((x) => ({ dot: x.color, text: x.name, k: pathLabel(x), run: () => { selectProject(x.id); setView('work'); } }));
   const ags = p && !arch ? S.agents.map((a) => ({ icon: 'bot', text: tr('Lancer l’agent {name}', { name: a.name }), k: a.description || '', run: () => { setView('work'); openTab('claude', { agentId: a.id }); } })) : [];
   const provs = S.providers.filter((x) => x.enabled).map((x) => ({ icon: 'link', text: tr('Utiliser la connexion {name}', { name: x.name }), k: x.id === S.settings.active_provider ? tr('active') : '', run: () => activateProvider(x.id) }));
-  return [['Projets', projects], ['Actions', acts], ['Agents', ags], ['Connexions IA', provs], ['Machines', sshs]];
+  return [['Ouvertes maintenant', opened], ['Projets', projects], ['Actions', acts], ['Agents', ags], ['Connexions IA', provs], ['Machines', sshs]];
 }
 function openPalette() {
   if ($('.palette')) return;
-  hideMenu(); hidePop();
-  const v = el(`<div class="veil"><div class="palette"><div class="in">${svg('search').replace('<svg', '<svg style="width:20px;height:20px"')}<input placeholder="${tr('Projet, action, machine…')}" spellcheck="false"><kbd>${tr('Échap')}</kbd></div><div class="list"></div>
+  hideMenu(); hidePop(); hideAgents();
+  const v = el(`<div class="veil"><div class="palette"><div class="in">${svg('search').replace('<svg', '<svg style="width:20px;height:20px"')}<input placeholder="${tr('Projet, action, conversation…')}" spellcheck="false"><kbd>${tr('Échap')}</kbd></div><div class="list"></div>
     <div class="foot"><span>${tr('↑ ↓ naviguer')}</span><span>${tr('Entrée ouvrir')}</span><span>${tr('Échap fermer')}</span></div></div></div>`);
   const input = v.querySelector('input'), list = v.querySelector('.list');
   const groups = paletteItems();
-  let flat = [], sel = 0;
+  let flat = [], sel = 0; const conv = { q: '', rows: [] };
+  const look = searchLater((q, rows) => { if (!v.isConnected || q !== input.value.trim()) return; Object.assign(conv, { q, rows }); const k = sel; draw(); sel = Math.min(k, Math.max(0, flat.length - 1)); mark(); });
   const close = () => v.remove();
   const draw = () => {
     const q = norm(input.value).split(/\s+/).filter(Boolean);
@@ -1665,11 +1734,22 @@ function openPalette() {
         list.append(r);
       }
     }
+    if (conv.q === input.value.trim() && conv.rows.length) {
+      list.append(el(`<div class="sec">${tr('Dans les conversations')}</div>`));
+      for (const c of conv.rows.slice(0, 8)) {
+        const i = flat.length; flat.push({ run: () => openFound(c, conv.q) });
+        const r = el(`<div class="it conv">${ico('chat')}<span class="t">${foundRow(c, conv.q)}</span></div>`);
+        r.onmousemove = () => { if (sel !== i) { sel = i; mark(); } };
+        r.onclick = () => { close(); openFound(c, conv.q); };
+        list.append(r);
+      }
+      hydrate(list);
+    }
     if (!flat.length) list.append(el(`<div class="none">${tr('Aucun résultat')}</div>`));
     sel = 0; mark();
   };
   const mark = () => { $$('.it', list).forEach((r, i) => r.classList.toggle('sel', i === sel)); $$('.it', list)[sel]?.scrollIntoView({ block: 'nearest' }); };
-  input.oninput = draw;
+  input.oninput = () => { draw(); look(input.value); };
   input.onkeydown = (e) => {
     if (e.key === 'ArrowDown') { sel = Math.min(flat.length - 1, sel + 1); mark(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); mark(); e.preventDefault(); }
@@ -1686,17 +1766,22 @@ function isAppShortcut(e) {
   if (modKey(e) && e.shiftKey && ['t', 'w', 'b', 'j', 'f', 'p'].includes(k)) return true;
   if (modKey(e) && e.key === 'Tab') return true;
   if (modKey(e) && e.key === ',') return true;
+  if (digitKey(e)) return true;
   if (e.altKey && !modKey(e) && ['1', '2'].includes(e.key)) return true;
   return false;
 }
+/** Ctrl+1 à 9 (⌘ sur Mac) : rang de la session ouverte. Touche physique : sur un clavier AZERTY, « 1 » tapé seul donne « & ». */
+const digitKey = (e) => (modKey(e) && !e.shiftKey && !e.altKey && /^(Digit|Numpad)[1-9]$/.test(e.code || '') ? +e.code.slice(-1) : 0);
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   const inTerm = !!document.activeElement?.closest?.('.term-pane');
   const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !inTerm;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if ($('#menu').classList.contains('show') && !e.target.closest?.('#menu input') && menuKey(e)) return stop();
   if (e.key === 'Escape') {
-    if ($('#menu').classList.contains('show')) { hideMenu(); return stop(); }
+    if ($('#menu').classList.contains('show')) { hideMenu(); menuBack?.focus(); return stop(); }
     if ($('#pop').classList.contains('show')) { hidePop(); return stop(); }
+    if (agPanelOn() && !$('#layer').children.length) { hideAgents(); currentTab()?.chat?.focus(); return stop(); }
     if ($('#stage').classList.contains('full')) { toggleStageFull(); return stop(); }
     const top = $('#layer').lastElementChild; if (top) { top.close ? top.close() : top.remove(); return stop(); }
     return;
@@ -1705,12 +1790,15 @@ addEventListener('keydown', (e) => {
   if (modKey(e) && e.shiftKey && k === 'p') { stop(); return openPalette(); }
   if (modKey(e) && e.shiftKey && k === 't') { stop(); return openTab('claude'); }
   if (modKey(e) && e.shiftKey && k === 'w') { stop(); const t = currentTab(); if (t) closeTab(t); return; }
+  if (digitKey(e)) { const t = openTabs()[digitKey(e) - 1]; stop(); if (t) goTab(t); return; }
+  if (modKey(e) && e.shiftKey && k === 'm' && S.view === 'work' && currentTab()?.chat) { stop(); return currentTab().chat.modelMenu(); }
   if (modKey(e) && e.shiftKey && k === 'b') { stop(); return toggleSide(); }
   if (modKey(e) && e.shiftKey && k === 'j') { stop(); return toggleInsp(); }
   if (modKey(e) && e.shiftKey && k === 'f') { stop(); return toggleFocus(); }
   if (modKey(e) && e.key === ',') { stop(); return setView('settings'); }
   if (e.key === 'F11' && S.pv) { stop(); return toggleStageFull(); }
   if (e.altKey && !modKey(e) && ['1', '2'].includes(e.key)) { stop(); toggleInsp(false); return showIPanel(['preview', 'files'][+e.key - 1]); }
+  if (e.altKey && !modKey(e) && e.key === '3' && $('#btn-agents')) { stop(); return toggleAgents(); }
   if (modKey(e) && e.key === 'Tab') {
     stop(); const ts = [null, ...projectTabs()]; if (ts.length < 2) return;
     const i = ts.indexOf(currentTab()); S.activeTab[S.activeId] = ts[(i + (e.shiftKey ? -1 : 1) + ts.length) % ts.length]; renderTabs(); showCurrent();
@@ -1720,6 +1808,7 @@ addEventListener('keydown', (e) => {
 
 /* ============================================================ démarrage */
 function bindUI() {
+  bindOpen();
   ['#logo-mark', '#app-name'].forEach((q) => { $(q).onclick = goHome; $(q).style.cursor = 'pointer'; $(q).dataset.tip = tr('Accueil'); });
   $$('.nv').forEach((b) => (b.onclick = () => (b.dataset.view === 'work' ? goHome() : setView(b.dataset.view))));
   $('#btn-search').onclick = openPalette;
@@ -1741,6 +1830,7 @@ function bindUI() {
 }
 async function boot() {
   hydrate();
+  S.toReopen = lastTabs(); // avant le premier affichage, qui réécrit la liste
   const st = await invoke('get_state');
   S.projects = st.projects; S.settings = st.settings; S.port = st.port; S.dataDir = st.data_dir;
   setLang(S.settings.language); invoke('set_ui_lang', { lang: I18N.lang }).catch(() => {});
@@ -1781,6 +1871,8 @@ async function boot() {
   loadEnv().then(() => { renderMachines(); testMachines(); });
   loadAccount();
   setTimeout(() => checkSetup(), 1500);
+  startReopen();
+  newsAfterUpdate(st.onboarded || st.projects.length > 0);
   refreshInbox();
   setInterval(refreshInbox, 300000);
 }

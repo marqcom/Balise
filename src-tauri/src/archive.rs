@@ -98,8 +98,8 @@ pub fn import(zip_path: &str, dest_parent: &str, settings: &Settings, restore: O
                 }
             }
             None => {
-                let base = Path::new(&old_path).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(p.name.clone());
-                crate::fsops::unique_path(Path::new(dest_parent).join(base))
+                // Export fait sur un autre système : « C:\… » n'est pas découpé par macOS ni Linux.
+                crate::fsops::unique_path(Path::new(dest_parent).join(crate::backup::base_name(&old_path)))
             }
         };
         let new_path = dest.to_string_lossy().to_string();
@@ -267,6 +267,13 @@ pub fn archive(p: &Project, settings: &Settings) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nom_du_dossier_venu_d_un_autre_systeme() {
+        for p in ["C:\\Users\\moi\\Mon projet", "C:\\Users\\moi\\Mon projet\\", "/Users/moi/Mon projet", "/home/moi/Mon projet/"] {
+            assert_eq!(crate::backup::base_name(p), "Mon projet", "{p}");
+        }
+    }
 
     // Parcours du dossier (walkdir) : sous-dossiers inclus, dossiers lourds écartés en export léger.
     #[test]

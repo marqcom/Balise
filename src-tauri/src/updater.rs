@@ -4,6 +4,9 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 
+/// Anglais, ligne « --- », puis français. La fenêtre « Quoi de neuf » en affiche une moitié.
+pub const NOTES: &str = include_str!("../../RELEASE_NOTES.md");
+
 /// Installation remplaçable automatiquement ? Sous Linux, seule l'AppImage l'est (.deb / .rpm : réinstallation manuelle).
 fn can_install() -> bool {
     !cfg!(all(unix, not(target_os = "macos"))) || std::env::var_os("APPIMAGE").is_some()
@@ -57,4 +60,18 @@ pub async fn install(app: AppHandle) -> Result<(), String> {
         st.chats.kill_all();
     }
     app.restart();
+}
+
+#[cfg(test)]
+mod tests {
+    /// Une version publiée avec la note de la précédente n'afficherait aucune nouveauté.
+    #[test]
+    fn note_de_cette_version_dans_les_deux_langues() {
+        let notes = super::NOTES.replace("\r\n", "\n");
+        assert!(notes.starts_with(concat!("**Balise ", env!("CARGO_PKG_VERSION"), "**\n")), "RELEASE_NOTES.md ne décrit pas cette version");
+        let (en, fr) = notes.split_once("\n---\n").expect("séparateur --- entre l'anglais et le français");
+        let items = |s: &str| s.lines().filter(|l| l.starts_with("- ")).count();
+        assert!(items(en) > 0);
+        assert_eq!(items(en), items(fr));
+    }
 }

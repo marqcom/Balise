@@ -4,6 +4,12 @@ Object.assign(I18N.dict.en, {
   'Mise à jour disponible': 'Update available',
 
   'Nouveautés': 'What’s new',
+  'Quoi de neuf dans {app} {v}': 'What’s new in {app} {v}',
+  '{n} correction': '{n} fix',
+  '{n} corrections': '{n} fixes',
+  'C’est parti': 'Let’s go',
+  'Voir les nouveautés': 'See what’s new',
+  'Pas de note pour cette version.': 'No notes for this version.',
   'Mettre à jour maintenant': 'Update now',
   'Télécharger la nouvelle version': 'Download the new version',
   'Installe le nouveau paquet, puis relance {app}.': 'Install the new package, then restart {app}.',

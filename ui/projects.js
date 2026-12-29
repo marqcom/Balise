@@ -8,7 +8,7 @@ function ctxOf(id) {
   if (!id) return null;
   if (id.startsWith('machine:')) {
     const host = id.slice(8);
-    return { id, pseudo: 'machine', host, name: host === 'local' ? tr('Cet ordinateur') : host, path: '', tags: [], status: 'en cours', color: '#475569' };
+    return { id, pseudo: 'machine', host, name: host === 'local' ? tr('Cet ordinateur') : host, path: host === 'local' ? '' : [S.dataDir || '', 'machines', host.slice(0, 64).replace(/[^a-z0-9_-]/gi, '_')].join(SEP), tags: [], status: 'en cours', color: '#475569' };
   }
   if (id === 'organizer') return { id, pseudo: 'organizer', name: tr('Tri automatique'), path: '', tags: [], status: 'en cours', color: '#7C5CFF' };
   if (id === 'free') return { id, pseudo: 'free', name: tr('Conversation libre'), path: (S.dataDir || '') + '\\conversations', tags: [], status: 'en cours', color: '#7C5CFF' };
@@ -23,8 +23,11 @@ const famIds = (p) => [p.id, ...kidsOf(p.id).flatMap((k) => (k.id === p.id ? [] 
 const tasksOf = (ids) => S.tasks.filter((t) => ids.includes(t.project_id));
 const today = () => new Date().toISOString().slice(0, 10);
 const PICONS = ['globe', 'megaphone', 'film', 'img', 'doc', 'code', 'music', 'chat', 'star', 'bolt', 'cal', 'user'];
+/** Logo accepté : petite image encodée par Balise (les données peuvent venir d'une archive importée). */
+const okLogo = (l) => (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(l || '') ? l : '');
 function projIcon(p, size = 34) {
   const r = Math.round(size * 0.3);
+  if (okLogo(p.logo)) return `<span class="picon haslogo" style="width:${size}px;height:${size}px;border-radius:${r}px"><img src="${p.logo}" alt=""></span>`;
   return `<span class="picon" style="width:${size}px;height:${size}px;border-radius:${r}px;background:${esc(p.color || '#94A3B8')}">${p.icon && ICONS[p.icon] ? svg(p.icon) : `<b style="font-size:${Math.round(size * 0.38)}px">${esc(initials(p.name))}</b>`}</span>`;
 }
 function pathLabel(p) {
@@ -70,7 +73,7 @@ function renderProjects() {
     const closed = S.groupsClosed.has('p:' + p.id);
     const b = el(`<button class="proj d${depth} ${p.id === S.activeId ? 'on' : ''}" ${rail ? `data-tip="${esc(p.name)}"` : ''} data-pid="${esc(p.id)}">
       ${kids.length && !rail ? `<span class="tw ${closed ? '' : 'open'}">${svg('chevr')}</span>` : '<span class="tw"></span>'}
-      <span class="d" style="background:${esc(p.color || '#94A3B8')}" data-i="${esc(initials(p.name))}"></span><span class="nm">${esc(p.name)}</span>
+      ${okLogo(p.logo) ? `<span class="d haslogo"><img src="${p.logo}" alt=""></span>` : `<span class="d" style="background:${esc(p.color || '#94A3B8')}" data-i="${esc(initials(p.name))}"></span>`}<span class="nm">${esc(p.name)}</span>
       ${p.favorite ? `<span class="fav">${svg('star')}</span>` : ''}
       ${tabs.length ? `<span class="live ${busy ? 'busy' : ''}"></span>` : S.unread[p.id] ? `<span class="unread">${S.unread[p.id]}</span>` : open ? `<span class="t">${open}</span>` : ''}</button>`);
     b.onclick = (e) => {
@@ -89,7 +92,7 @@ function renderProjects() {
     for (const sp of spacesSorted()) {
       const items = list.filter((p) => p.space_id === sp.id && top(p)).sort(sortP);
       const closed = S.groupsClosed.has('s:' + sp.id);
-      const h = el(`<div class="space ${closed ? 'closed' : ''}" data-space="${esc(sp.id)}"><span class="sw" style="background:${esc(sp.color)}">${esc(initials(sp.name).slice(0, 1))}</span><span class="nm">${esc(sp.name)}</span><span class="n">${items.length || ''}</span><span class="chev">${svg('chev')}</span></div>`);
+      const h = el(`<div class="space ${closed ? 'closed' : ''}" data-space="${esc(sp.id)}">${okLogo(sp.logo) ? `<span class="sw haslogo"><img src="${sp.logo}" alt=""></span>` : `<span class="sw" style="background:${esc(sp.color)}">${esc(initials(sp.name).slice(0, 1))}</span>`}<span class="nm">${esc(sp.name)}</span><span class="n">${items.length || ''}</span><span class="chev">${svg('chev')}</span></div>`);
       h.onclick = () => toggleGroup('s:' + sp.id);
       h.oncontextmenu = (e) => { e.preventDefault(); showMenu({ x: e.clientX, y: e.clientY }, spaceMenuItems(sp)); };
       dragSpace(h, sp);
@@ -111,6 +114,7 @@ function renderProjects() {
   ib.classList.toggle('hidden', !nIn || rail);
   ib.innerHTML = `${svg('inbox')}<span>${tr('À trier')}</span><b>${nIn}</b>`;
   renderMachines();
+  renderOpen();
   const live = S.tabs.filter((t) => t.alive && t.kind !== 'shell' && t.kind !== 'ssh').length;
   $('#nv-live').textContent = live || '';
 }
@@ -223,7 +227,7 @@ function dragSpace(h, sp) {
 function spaceMenuItems(sp) {
   return [
     { icon: 'plus', text: tr('Nouveau projet dans cet espace'), run: () => openNewProject({ space_id: sp.id }) },
-    { icon: 'edit', text: tr('Renommer et couleur…'), run: () => openSpaceEditor(sp) },
+    { icon: 'edit', text: tr('Nom, logo et couleur…'), run: () => openSpaceEditor(sp) },
     '-',
     { icon: 'trash', text: tr('Supprimer l’espace…'), danger: true, run: async () => {
       if (!(await confirmBox(tr('Supprimer l’espace « {name} » ?', { name: sp.name }), tr('Les projets ne sont pas supprimés : ils passent dans « Sans espace ».'), tr('Supprimer'), true))) return;
@@ -234,16 +238,18 @@ function spaceMenuItems(sp) {
   ];
 }
 function openSpaceEditor(sp, after) {
-  let color = sp?.color || COLORS[S.spaces.length % COLORS.length];
+  let color = sp?.color || COLORS[S.spaces.length % COLORS.length], logo = sp?.logo || '';
   const body = el(`<div><div class="field"><label>${tr('Nom de l’espace')}</label><input class="inp" id="sp-name" value="${esc(sp?.name || '')}" placeholder="${tr('Un client, une activité, Perso…')}"></div>
+    <div class="field"><label>${tr('Logo')}</label><div id="sp-logo"></div></div>
     <div class="field"><label>${tr('Couleur')}</label><div id="sp-col"></div></div>
     <p class="hint" style="margin:0">${tr('Un espace regroupe des projets : un client, une marque, une activité, ta vie perso… Les espaces restent séparés les uns des autres.')}</p></div>`);
   body.querySelector('#sp-col').append(colorPicker(color, (c) => (color = c)));
+  body.querySelector('#sp-logo').append(logoPicker(logo, (l) => (logo = l)));
   modal({ title: sp ? tr('Modifier l’espace') : tr('Nouvel espace'), body, size: 'sm', buttons: [{ label: tr('Annuler') }, { label: sp ? tr('Enregistrer') : tr('Créer'), cls: 'pri', action: async () => {
     const name = body.querySelector('#sp-name').value.trim(); if (!name) { toast(tr('Donne un nom à l’espace.'), 'err'); return false; }
-    const saved = await call('space_save', { space: { ...(sp || { id: '', order: 0 }), name, color } });
+    const saved = await call('space_save', { space: { ...(sp || { id: '', order: 0 }), name, color, logo } });
     const i = S.spaces.findIndex((x) => x.id === saved.id); i >= 0 ? (S.spaces[i] = saved) : S.spaces.push(saved);
-    renderProjects(); if (!S.activeId) renderWelcome();
+    renderProjects(); renderCrumb(); if (!S.activeId) renderWelcome();
     after && after(saved);
   } }] });
 }
@@ -316,8 +322,8 @@ function renderWelcome() {
   const recent = (S.recentConvs || []).filter((c) => !live.some((t) => t.sessionId === c.id)).slice(0, Math.max(0, 3 - live.length));
   const L = typeof limits === 'function' ? limits() : null;
   const resume = [
-    ...live.slice(0, 3).map((t) => ({ t, title: tabName(t), sub: `${ctxOf(t.projectId)?.name || ''} · ${t.busy ? tr('l’IA travaille') : t.kind === 'ssh' || t.kind === 'shell' ? tr('terminal ouvert') : tr('session ouverte')}`, icon: t.kind === 'ssh' || t.kind === 'shell' ? 'term' : 'chat', live: true })),
-    ...recent.map((c) => ({ c, title: c.title, sub: `${proj(c.pid)?.name || tr('Conversation libre')} · ${ago(c.modified)}`, icon: 'chat' })),
+    ...live.slice(0, 3).map((t) => ({ t, title: tabName(t), sub: `${whereLabel(t.projectId)} · ${t.busy ? tr('l’IA travaille') : t.kind === 'ssh' || t.kind === 'shell' ? tr('terminal ouvert') : tr('session ouverte')}`, icon: t.kind === 'ssh' || t.kind === 'shell' ? 'term' : 'chat', live: true })),
+    ...recent.map((c) => ({ c, title: c.title, sub: `${whereLabel(c.pid)} · ${ago(c.modified)}`, icon: 'chat' })),
   ];
   const card = (p) => {
     const pr = progressOf(p); const kids = kidsOf(p.id);
@@ -358,7 +364,7 @@ function renderWelcome() {
   }));
   h.querySelectorAll('.rs').forEach((b) => (b.onclick = () => {
     const r = resume[+b.dataset.i];
-    if (r.t) { selectProject(r.t.projectId).then(() => { S.activeTab[r.t.projectId] = r.t; renderTabs(); showCurrent(); }); }
+    if (r.t) goTab(r.t);
     else { const pid = r.c.pid || 'free'; selectProject(pid).then(() => openTab('resume', { resume: r.c.id, title: r.c.title })); }
   }));
   h.querySelectorAll('.tk').forEach((r) => (r.onclick = (e) => {
@@ -373,6 +379,7 @@ async function loadRecentConvs() {
   S.recentLoaded = true;
   const ps = liveProjects().sort((a, b) => (lastActivity(b) || '').localeCompare(lastActivity(a) || '')).slice(0, 4);
   const lists = await Promise.all([...ps.map((p) => invoke('list_sessions', { path: p.path }).then((l) => l.slice(0, 3).map((s) => ({ ...s, pid: p.id }))).catch(() => [])),
+    ...machineList().filter((m) => !m.local).map((m) => 'machine:' + m.name).map((id) => invoke('list_sessions', { path: ctxOf(id).path }).then((l) => l.slice(0, 2).map((s) => ({ ...s, pid: id }))).catch(() => [])),
     invoke('list_sessions', { path: ctxOf('free').path }).then((l) => l.slice(0, 2).map((s) => ({ ...s, pid: '' }))).catch(() => [])]);
   S.recentConvs = lists.flat().sort((a, b) => (b.modified || '').localeCompare(a.modified || '')).slice(0, 6);
   if (!S.activeId && S.view === 'work') renderWelcome();
@@ -788,26 +795,54 @@ function renderMachinePage(m) {
   const host = (S.env?.ssh?.hosts || []).find((x) => x.name === m.host);
   const st = S.mstat?.[m.host];
   const linked = liveProjects().filter((p) => (p.machines || []).includes(m.host));
-  const local = m.host === 'local';
+  const local = m.host === 'local'; const sessions = S.home[m.id]?.sessions;
   h.innerHTML = `<div class="ppage"><div class="phead"><div class="r1"><span class="picon" style="width:46px;height:46px;border-radius:14px;background:#475569">${svg(local ? 'laptop' : 'server')}</span>
       <div class="tt"><div class="bc">${tr('Machine')}</div><h1>${esc(m.name)}</h1></div>
       ${local ? `<span class="pill ok">● ${tr('en ligne')}</span>` : st ? `<span class="pill ${st.ok ? 'ok' : 'bad'}">● ${st.ok ? tr('joignable') + (st.ms ? ' · ' + st.ms + ' ms' : '') : tr('injoignable')}</span>` : `<span class="pill">${tr('test en cours…')}</span>`}
       <span class="grow"></span>
       ${local ? '' : `<button class="ibtn" id="mp-edit" data-tip="${tr('Modifier l’hôte')}">${svg('edit')}</button><button class="btn" id="mp-test">${ico('bolt')}${tr('Tester')}</button>`}
-      <button class="btn pri" id="mp-open">${ico('term')}${tr('Ouvrir un terminal')}</button></div></div>
+      <button class="btn ${local ? 'pri' : ''}" id="mp-open">${ico('term')}${tr('Ouvrir un terminal')}</button>${local ? '' : `<button class="btn pri" id="mp-ai">${ico('spark')}${tr('Lancer l’IA')}</button>`}</div></div>
     <div class="pbody"><div class="ov"><div class="ovl">
       ${local ? `<div class="box"><h3>${tr('Cet ordinateur')}</h3><p class="dim" style="margin:0;font-size:13px">${tr('Un terminal ({shell}) ouvert dans ton dossier personnel, sans être rattaché à un projet.', { shell: esc(S.settings.shell_cmd || (OS_NAME === 'Windows' ? 'PowerShell' : 'Terminal')) })}</p></div>`
       : `<div class="box"><h3>${tr('Connexion')}</h3>
         <div class="kvs"><span>${tr('Adresse')}</span><b class="mono">${esc(host?.hostname || m.host)}</b><span>${tr('Utilisateur')}</span><b class="mono">${esc(host?.user || '—')}</b><span>${tr('Port')}</span><b class="mono">${esc(host?.port || '22')}</b><span>${tr('Clé')}</span><b class="mono">${esc(host?.identityfile ? baseName(host.identityfile) : tr('par défaut'))}</b></div>
-        ${st && !st.ok ? `<div class="warnbox" style="margin-top:12px">${esc(st.message || tr('Machine injoignable'))}</div>` : ''}</div>`}
+        ${st && !st.ok ? `<div class="warnbox" style="margin-top:12px">${esc(st.message || tr('Machine injoignable'))}</div>` : ''}</div>
+        <div class="box"><h3>${tr('Conversations avec l’IA')}</h3>${sessions?.length ? '' : `<p class="dim" style="margin:0;font-size:13px">${sessions ? tr('Lance l’IA et demande-lui ce que tu veux sur {name} : état du système, mises à jour, installation, dépannage… Elle agit par SSH depuis cet ordinateur : rien à installer sur la machine.', { name: esc(m.name) }) : tr('Chargement…')}</p>`}<div id="h-sess"></div></div>`}
     </div><div class="ovr">
       <div class="box"><h3>${tr('Projets liés')}</h3>${linked.length ? linked.map((p) => `<button class="sub" data-id="${esc(p.id)}">${projIcon(p, 28)}<span class="tx"><b>${esc(p.name)}</b><small>${esc(pathLabel(p) || tr('Sans espace'))}</small></span></button>`).join('') : `<p class="dim" style="margin:0;font-size:13px">${local ? tr('Tous tes projets sont sur cet ordinateur.') : tr('Aucun projet ne l’utilise. Depuis la vue d’ensemble d’un projet, « Machines liées » permet d’en associer une.')}</p>`}</div>
     </div></div></div></div>`;
   hydrate(h);
   $('#mp-open').onclick = () => openTab(local ? 'shell' : 'ssh', { host: local ? null : m.host });
+  $('#mp-ai') && ($('#mp-ai').onclick = (e) => busyBtn(e.currentTarget, () => openTab('claude')));
+  sessionRows($('#h-sess'), sessions);
   $('#mp-test') && ($('#mp-test').onclick = async () => { S.mstat[m.host] = await call('ssh_test', { name: m.host }); renderMachines(); renderHome(); });
   $('#mp-edit') && ($('#mp-edit').onclick = () => { S.envTab = 'ssh'; LS.set('envTab', 'ssh'); setView('env'); });
   h.querySelectorAll('.sub').forEach((b) => (b.onclick = () => selectProject(b.dataset.id)));
+}
+function sessionRows(box, sessions) {
+  for (const s of box ? (sessions || []).slice(0, 60) : []) {
+    const r = el(`<div class="srow"><div class="sm"><div class="stt">${esc(s.title)}</div><div class="ss">${esc(fmtDate(s.modified))} · ${trn(s.messages, '{n} message', '{n} messages')}</div></div><button class="btn xs soft">${tr('Reprendre')}</button></div>`);
+    r.querySelector('button').onclick = () => openTab('resume', { resume: s.id, title: s.title });
+    box.append(r);
+  }
+}
+async function busyBtn(b, fn) { b.disabled = true; try { await fn(); } finally { b.disabled = false; } }
+
+/** IA sur une machine : elle agit par SSH sans pouvoir taper de mot de passe, il faut donc une clé acceptée. */
+async function machineReady(host, then) {
+  const r = await invoke('ssh_auth_test', { name: host }).catch((e) => ({ ok: false, message: String(e) }));
+  if (r.ok) return true;
+  const setup = /permission denied|host key verification/i.test(r.message);
+  modal({ title: setup ? tr('Autoriser l’IA sur {name}', { name: host }) : tr('Connexion impossible'), size: 'sm',
+    body: setup ? `<p>${tr('L’IA se connecte avec une clé, sans mot de passe. Balise peut l’installer sur {name} : un terminal s’ouvre, tu tapes le mot de passe de la machine une seule fois, puis l’IA démarre.', { name: `<b>${esc(host)}</b>` })}</p><p class="dim" style="font-size:12.5px">${tr('Le mot de passe va directement à la machine : l’IA ne le voit jamais.')}</p>`
+      : `<p>${esc(r.message)}</p>`,
+    buttons: setup ? [{ label: tr('Annuler') }, { label: tr('Installer la clé'), cls: 'pri', action: () => { openTab('ssh-setup', { host, title: tr('Autorisation'), onExit: async (t) => {
+      const ok = await invoke('ssh_auth_test', { name: host }).catch((e) => ({ ok: false, message: String(e) }));
+      if (!ok.ok) return toast(tr('La clé n’est pas encore acceptée : {err}', { err: ok.message }), 'err');
+      toast(tr('Clé installée sur {name}', { name: host }), 'ok');
+      await closeTab(t, true); then();
+    } }); } }] : [{ label: tr('Fermer') }] });
+  return false;
 }
 function renderFreePage(p) {
   const h = $('#home');
@@ -818,12 +853,7 @@ function renderFreePage(p) {
     <div class="pbody"><p class="dim" style="margin:0 0 14px">${tr('Pour une idée, une question, un brouillon… sans créer de projet. Les fichiers produits sont rangés dans {path}.', { path: `<span class="mono">${esc(p.path)}</span>` })}</p>
       <div class="convs">${d ? sessions.length ? '' : `<div class="dim">${tr('Aucune conversation libre pour l’instant.')}</div>` : '<div class="loading"><span class="spin"></span></div>'}<div id="h-sess"></div></div></div></div>`;
   hydrate(h);
-  const box = $('#h-sess');
-  for (const s of sessions.slice(0, 60)) {
-    const r = el(`<div class="srow"><div class="sm"><div class="stt">${esc(s.title)}</div><div class="ss">${esc(fmtDate(s.modified))} · ${trn(s.messages, '{n} message', '{n} messages')}</div></div><button class="btn xs soft">${tr('Reprendre')}</button></div>`);
-    r.querySelector('button').onclick = () => openTab('resume', { resume: s.id, title: s.title });
-    box.append(r);
-  }
+  sessionRows($('#h-sess'), sessions);
   $('#fp-run').onclick = () => openTab('claude');
   $('#fp-run2').onclick = (e) => showMenu(e.currentTarget, newTabItems(), { alignRight: true });
 }
@@ -834,17 +864,20 @@ function renderConvsView() {
   const live = S.tabs.filter((t) => t.alive);
   v.innerHTML = `<div class="page-in"><div class="phd"><div><h2>${tr('Conversations')}</h2><p>${tr('Les sessions ouvertes et les conversations récentes, tous projets confondus.')}</p></div>
     <span class="grow"></span><button class="btn pri" id="cv-free">${ico('plus')}${tr('Conversation libre')}</button></div>
-    <div class="h3">${tr('Ouvertes maintenant')}<em>${live.length}</em></div>
-    <div class="clist">${live.length ? live.map((t, i) => `<button class="crow" data-i="${i}"><span class="lico ${t.busy ? 'busy' : ''}">${svg(t.kind === 'ssh' || t.kind === 'shell' ? 'term' : 'chat')}</span><span class="tx"><b>${esc(tabName(t))}</b><small>${esc(ctxOf(t.projectId)?.name || '')}${t.provider ? ' · ' + esc(t.provider.name) : ''}${t.busy ? ' · ' + tr('l’IA travaille') : ''}</small></span><span class="go">${svg('chevr')}</span></button>`).join('') : `<div class="dim" style="padding:14px 16px">${tr('Aucune session ouverte.')}</div>`}</div>
-    <div class="h3">${tr('Récentes')}</div><div class="clist" id="cv-rec"><div class="loading" style="padding:14px"><span class="spin"></span></div></div></div>`;
+    <div class="search-in cv-q"><i data-icon="search"></i><input id="cv-q" placeholder="${tr('Rechercher dans toutes les conversations')}" spellcheck="false"></div>
+    <div id="cv-found"></div>
+    <div id="cv-lists"><div class="h3">${tr('Ouvertes maintenant')}<em>${live.length}</em></div>
+    <div class="clist">${live.length ? live.map((t, i) => `<button class="crow" data-i="${i}"><span class="lico ${t.busy ? 'busy' : ''}">${svg(t.kind === 'ssh' || t.kind === 'shell' ? 'term' : 'chat')}</span><span class="tx"><b>${esc(tabName(t))}</b><small>${esc(whereLabel(t.projectId))}${t.provider ? ' · ' + esc(t.provider.name) : ''}${t.busy ? ' · ' + tr('l’IA travaille') : ''}</small></span><span class="go">${svg('chevr')}</span></button>`).join('') : `<div class="dim" style="padding:14px 16px">${tr('Aucune session ouverte.')}</div>`}</div>
+    <div class="h3">${tr('Récentes')}</div><div class="clist" id="cv-rec"><div class="loading" style="padding:14px"><span class="spin"></span></div></div></div></div>`;
   hydrate(v);
+  bindConvSearch();
   $('#cv-free').onclick = () => { setView('work'); openFree(true); };
-  v.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { const t = live[+b.dataset.i]; setView('work'); selectProject(t.projectId).then(() => { S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); }); }));
+  v.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { goTab(live[+b.dataset.i]); }));
   S.recentLoaded = false;
   loadRecentConvs().then(() => {
     const box = $('#cv-rec'); if (!box) return;
     const l = S.recentConvs || [];
-    box.innerHTML = l.length ? l.map((c, i) => `<button class="crow" data-r="${i}"><span class="lico">${svg('chat')}</span><span class="tx"><b>${esc(c.title)}</b><small>${esc(proj(c.pid)?.name || tr('Conversation libre'))} · ${esc(ago(c.modified))}</small></span><span class="btn xs soft">${tr('Reprendre')}</span></button>`).join('') : `<div class="dim" style="padding:14px 16px">${tr('Aucune conversation récente.')}</div>`;
+    box.innerHTML = l.length ? l.map((c, i) => `<button class="crow" data-r="${i}"><span class="lico">${svg('chat')}</span><span class="tx"><b>${esc(c.title)}</b><small>${esc(whereLabel(c.pid))} · ${esc(ago(c.modified))}</small></span><span class="btn xs soft">${tr('Reprendre')}</span></button>`).join('') : `<div class="dim" style="padding:14px 16px">${tr('Aucune conversation récente.')}</div>`;
     box.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => { const c = l[+b.dataset.r]; setView('work'); selectProject(c.pid || 'free').then(() => openTab('resume', { resume: c.id, title: c.title })); }));
   });
 }
@@ -905,8 +938,31 @@ function iconPicker(cur, color, onPick) {
   c.querySelectorAll('button').forEach((b) => (b.onclick = () => { c.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); onPick(b.dataset.i); }));
   return c;
 }
+/** Choix d'un logo : l'image est réduite à 128 px et gardée dans les données de Balise (elle suit les sauvegardes et exports). */
+function logoPicker(cur, onPick) {
+  const c = el('<div class="logo-pick"></div>');
+  const draw = () => {
+    c.innerHTML = `<span class="lp">${okLogo(cur) ? `<img src="${cur}" alt="">` : svg('img')}</span><button type="button" class="btn soft sm" data-a="pick">${tr('Choisir une image…')}</button>${cur ? `<button type="button" class="btn ghost sm" data-a="del">${tr('Retirer')}</button>` : ''}`;
+    c.querySelector('[data-a=pick]').onclick = async () => {
+      const f = await call('pick_file', { name: 'Image', exts: ['png', 'jpg', 'jpeg', 'svg', 'webp', 'ico'] }); if (!f) return;
+      try { cur = await makeLogo(await invoke('read_data_url', { path: f })); onPick(cur); draw(); }
+      catch { toast(tr('Image illisible : essaie un PNG, JPG, SVG ou WebP.'), 'err'); }
+    };
+    c.querySelector('[data-a=del]') && (c.querySelector('[data-a=del]').onclick = () => { cur = ''; onPick(''); draw(); });
+  };
+  draw();
+  return c;
+}
+async function makeLogo(url) {
+  const img = new Image(); img.src = url; await img.decode();
+  const N = 128, w = img.naturalWidth || N, h = img.naturalHeight || N, k = N / Math.max(w, h);
+  const cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (N - w * k) / 2, (N - h * k) / 2, w * k, h * k);
+  return cv.toDataURL('image/png');
+}
 function openNewProject(pre = {}) {
-  let color = pre.color || COLORS[Math.floor(Math.random() * COLORS.length)], icon = '', mode = pre.existing ? 'existing' : 'new';
+  let color = pre.color || COLORS[Math.floor(Math.random() * COLORS.length)], icon = '', logo = '', mode = pre.existing ? 'existing' : 'new';
   const home = ((pre.parent_id && proj(pre.parent_id)?.path) || S.settings.projects_dir || '').trim();
   const body = el(`<div>
     <div class="field"><label>${tr('Nom du projet')}</label><input class="inp" id="np-name" value="${esc(pre.name || '')}" placeholder="${tr('Campagne printemps, Site vitrine, Album photo…')}"></div>
@@ -917,10 +973,12 @@ function openNewProject(pre = {}) {
     <div class="field" style="margin-top:12px"><label id="np-loc-l">${mode === 'new' ? tr('Créer dans') : tr('Dossier')}</label><div class="irow"><input class="inp" id="np-loc" value="${esc(pre.path || (mode === 'new' ? home : ''))}" placeholder="${OS_NAME === 'Windows' ? 'C:\\…' : '~/…'}"><button class="btn soft" id="np-pick">${tr('Parcourir…')}</button></div></div>
     <div class="grid2"><div class="field"><label>${tr('Échéance')} <span class="dim" style="font-weight:400">${tr('— facultatif')}</span></label><input class="inp" type="date" id="np-due"></div>
       <div class="field"><label>${tr('Description')}</label><input class="inp" id="np-desc" placeholder="${tr('Facultatif')}"></div></div>
+    <div class="field"><label>${tr('Logo')} <span class="dim" style="font-weight:400">${tr('— facultatif')}</span></label><div id="np-logo"></div></div>
     <div class="field"><label>${tr('Couleur et icône')}</label><div id="np-col"></div><div id="np-ico" style="margin-top:8px"></div></div>
     <label class="check"><input type="checkbox" id="np-note"> ${tr('Créer des notes de projet (objectif, décisions, prochaines étapes)')}</label>
     <label class="check"><input type="checkbox" id="np-launch"> ${tr('Lancer l’IA tout de suite')}</label></div>`);
   body.querySelector('#np-col').append(colorPicker(color, (c) => (color = c)));
+  body.querySelector('#np-logo').append(logoPicker('', (l) => (logo = l)));
   body.querySelector('#np-ico').append(iconPicker('', color, (i) => (icon = i)));
   bindSpaceSelect(body.querySelector('#np-space'));
   body.querySelector('#np-parent').onchange = (e) => {
@@ -945,7 +1003,7 @@ function openNewProject(pre = {}) {
     const space_id = body.querySelector('#np-space').value.replace('__new', ''); const parent_id = body.querySelector('#np-parent').value;
     let p = await call('create_project', { req: { name, path, tags: [], color, description: body.querySelector('#np-desc').value, create_folder: mode === 'new', create_note: body.querySelector('#np-note').checked, space_id, parent_id, icon } });
     const due = body.querySelector('#np-due').value;
-    if (due || pre.note_path) { p = { ...p, due: due || null, note_path: p.note_path || pre.note_path || null }; await invoke('update_project', { project: p }); }
+    if (due || logo || pre.note_path) { p = { ...p, logo, due: due || null, note_path: p.note_path || pre.note_path || null }; await invoke('update_project', { project: p }); }
     if (mode === 'new' && !S.settings.projects_dir && !parent_id) { S.settings.projects_dir = body.querySelector('#np-loc').value.trim(); invoke('save_settings', { settings: S.settings }).catch(() => {}); }
     S.projects.push(p); await selectProject(p.id); setView('work');
     pre.onDone && pre.onDone();
@@ -953,7 +1011,7 @@ function openNewProject(pre = {}) {
   } }] });
 }
 function openProjectSettings(p) {
-  let color = p.color; let fav = p.favorite; let icon = p.icon || '';
+  let color = p.color; let fav = p.favorite; let icon = p.icon || '', logo = p.logo || '';
   const archived = p.status === 'archivé';
   const body = el(`<div>
     <div class="field"><label>${tr('Nom')}</label><input class="inp" id="ps-name" value="${esc(p.name)}"></div>
@@ -965,18 +1023,20 @@ function openProjectSettings(p) {
       <div class="field"><label>${tr('Échéance')}</label><input class="inp" type="date" id="ps-due" value="${esc(p.due || '')}"></div>
       <div class="field"><label>${tr('Épinglé')}</label><div class="row2" id="ps-fav" style="height:40px;margin:0"><span class="toggle ${fav ? 'on' : ''}"></span>${tr('En premier')}</div></div></div>
     <div class="field"><label>${tr('Étiquettes')} <span class="dim" style="font-weight:400">${tr('— séparées par des virgules')}</span></label><input class="inp" id="ps-tags" value="${esc(p.tags.join(', '))}"></div>
+    <div class="field"><label>${tr('Logo')} <span class="dim" style="font-weight:400">${tr('— remplace l’icône')}</span></label><div id="ps-logo"></div></div>
     <div class="field"><label>${tr('Couleur et icône')}</label><div id="ps-col"></div><div id="ps-ico" style="margin-top:8px"></div></div>
     <div class="field"><label>${tr('Dossier')}</label><div class="irow"><input class="inp" value="${esc(p.path)}" readonly><button class="btn soft" id="ps-move">${tr('Changer…')}</button></div><div class="hint">${tr('Créé le {date}', { date: esc(fmtDate(p.created)) })}</div></div>
     <div class="zone"><h5>${tr('Sauvegarde et cycle de vie')}</h5><p>${tr('L’export contient le dossier, les conversations, les notes et les aperçus.')}</p>
       <div class="acts"><button class="btn sm soft" id="ps-exp">${ico('download')}${tr('Exporter')}</button>${archived ? `<button class="btn sm soft" id="ps-rest">${ico('upload')}${tr('Restaurer')}</button>` : `<button class="btn sm soft" id="ps-arch">${ico('archive')}${tr('Archiver')}</button>`}<button class="btn sm soft" id="ps-notp">${ico('inbox')}${tr('Ce n’est pas un projet')}</button><button class="btn sm danger-soft" id="ps-del">${ico('trash')}${tr('Supprimer…')}</button></div></div></div>`);
   body.querySelector('#ps-col').append(colorPicker(color, (c) => (color = c)));
+  body.querySelector('#ps-logo').append(logoPicker(logo, (l) => (logo = l)));
   body.querySelector('#ps-ico').append(iconPicker(icon, color, (i) => (icon = i)));
   bindSpaceSelect(body.querySelector('#ps-space'));
   body.querySelector('#ps-fav').onclick = (e) => { e.preventDefault(); fav = !fav; e.currentTarget.querySelector('.toggle').classList.toggle('on', fav); };
   const v = modal({ title: tr('Paramètres du projet'), body, buttons: [{ label: tr('Annuler') }, { label: tr('Enregistrer'), cls: 'pri', action: async () => {
     const parent_id = body.querySelector('#ps-parent')?.value ?? p.parent_id;
     const space_id = body.querySelector('#ps-space').value.replace('__new', '');
-    await saveProject({ ...p, name: body.querySelector('#ps-name').value.trim() || p.name, tags: splitTags(body.querySelector('#ps-tags').value), description: body.querySelector('#ps-desc').value.trim(), status: archived ? p.status : body.querySelector('#ps-status').value, color, favorite: fav, icon, due: body.querySelector('#ps-due').value || null, space_id, parent_id });
+    await saveProject({ ...p, name: body.querySelector('#ps-name').value.trim() || p.name, tags: splitTags(body.querySelector('#ps-tags').value), description: body.querySelector('#ps-desc').value.trim(), status: archived ? p.status : body.querySelector('#ps-status').value, color, favorite: fav, icon, logo, due: body.querySelector('#ps-due').value || null, space_id, parent_id });
     for (const k of kidsOf(p.id)) if (k.space_id !== space_id) await saveProject({ ...k, space_id });
     toast(tr('Projet enregistré'), 'ok');
   } }] });

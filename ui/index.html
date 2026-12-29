@@ -33,6 +33,9 @@
       <button class="nv" data-view="agents" data-tip="Agents" data-i18n-tip="Agents"><i data-icon="bot"></i><span class="lbl" data-i18n="Agents">Agents</span><span class="cnt" id="nv-agents"></span></button>
     </nav>
     <div class="sscroll">
+      <div class="sect hidden" id="open-sect"><span class="lbl" data-i18n="Ouvertes">Ouvertes</span></div>
+      <div id="reopen"></div>
+      <div class="olist" id="olist"></div>
       <div class="sect">
         <span class="lbl" data-i18n="Projets">Projets</span>
         <span class="grow"></span>
@@ -120,6 +123,7 @@
 <div id="layer"></div>
 <div id="menu" class="menu"></div>
 <div id="pop" class="pop"></div>
+<div id="ag-pop" class="pop ag-pop"><div class="agp"></div></div>
 <div id="tip" class="tip"></div>
 <div id="toasts"></div>
 <div id="drag-ghost" class="drag-ghost"></div>
@@ -146,8 +150,10 @@
 <script src="env.js"></script>
 <script src="projects.js"></script>
 <script src="autos.js"></script>
+<script src="sessions.js"></script>
 <script src="app.js"></script>
 <script src="update.js"></script>
+<script src="agents.js"></script>
 <script src="chat.js"></script>
 <script src="help.js"></script>
 </body>

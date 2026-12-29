@@ -6,7 +6,7 @@
 /** Vrai si cette session s'ouvre en chat (sinon terminal). */
 function useChat(kind, provider, opts = {}) {
   if (opts.view === 'terminal') return false;
-  if (kind === 'shell' || kind === 'ssh') return false;
+  if (['shell', 'ssh', 'ssh-setup'].includes(kind)) return false;
   if (provider?.kind === 'cli') return false;
   return (S.settings.session_view || 'chat') !== 'terminal';
 }
@@ -27,6 +27,25 @@ const CH_SUGG = [
   ['plus', 'Ajoute une fonctionnalité', 'Ajoute une fonctionnalité : ', true],
   ['doc', 'Rédige un README clair', 'Rédige ou améliore le README du projet pour qu’un nouveau venu comprenne vite à quoi il sert et comment l’utiliser.'],
 ];
+const CH_SUGG_SSH = [
+  ['gauge', 'Fais un état de la machine', 'Fais un état de la machine : système, charge, mémoire, disques, services en échec. Ne modifie rien.'],
+  ['reload', 'Vérifie les mises à jour', 'Regarde les mises à jour disponibles et dis-moi lesquelles sont importantes, sans rien installer.'],
+  ['shield', 'Vérifie la sécurité', 'Vérifie la sécurité de la machine : ports ouverts, connexions récentes, configuration SSH, pare-feu. Ne modifie rien, propose seulement.'],
+  ['plus', 'Installe un service', 'Installe sur la machine : ', true],
+];
+/** Niveaux d'effort : [libellé, explication]. */
+const CH_EFFORTS = {
+  low: ['Léger', 'Réponses rapides et économes'],
+  medium: ['Moyen', 'Bon équilibre pour les tâches courantes'],
+  high: ['Élevé', 'Réfléchit davantage, pour le travail soigné'],
+  xhigh: ['Très élevé', 'Pour les problèmes difficiles'],
+  max: ['Maximum', 'Réfléchit le plus longtemps, consomme le plus de tokens'],
+};
+const CH_FAMILIES = { fable: 'Pour les défis les plus difficiles', opus: 'Le plus capable, pour les tâches complexes', sonnet: 'Rapide et très bon, pour la plupart des tâches', haiku: 'Le plus rapide et le plus économe' };
+const effortName = (e) => (CH_EFFORTS[e] ? tr(CH_EFFORTS[e][0]) : e || '');
+/** Heure d'un message (« 14:32 ») ; vide si la date est inconnue. */
+function chTime(d) { const x = new Date(d); return d == null || isNaN(x) ? '' : x.toLocaleTimeString(I18N.locale, { hour: '2-digit', minute: '2-digit' }); }
+const inputTok = (u) => (u?.input_tokens || 0) + (u?.cache_read_input_tokens || 0) + (u?.cache_creation_input_tokens || 0);
 /** Retire la note ajoutée par Balise après une annulation (invisible pour l'utilisateur). */
 const chStripNote = (t) => String(t || '').replace(/^\[Balise\][^\n]*\n\n/, '');
 
@@ -107,13 +126,17 @@ class ChatView {
     this.tab = tab; this.p = project;
     this.msgs = new Map(); // id message → { el, blocks: Map(index → bloc) }
     this.tools = new Map(); // id outil → carte
+    this.agents = new Map(); // id → agent lancé par l'IA (agents.js)
     this.queue = []; this.images = [];
     this.slash = []; this.model = ''; this.apiKey = false; this.ctx = null; this.cost = 0;
     this.historyLoaded = false; this.gotResult = false;
+    this.models = []; this.effort = ''; this.ctxMax = 0; this.ctxUsed = 0; this.waits = new Map(); this.seq = 0; this.at = null;
     const pane = el(`<div class="chat-pane">
       <div class="ch-find hidden"><span class="fi">${svg('search')}</span><input placeholder="${tr('Rechercher dans la conversation')}"><span class="n"></span><button data-d="-1" data-tip="${tr('Précédent')}">${svg('chev')}</button><button data-d="1" data-tip="${tr('Suivant')}">${svg('chev')}</button><button data-d="0" data-tip="${tr('Fermer')}">${svg('x')}</button></div>
-      <div class="ch-scroll"><div class="ch-list"></div><div class="ch-typing hidden"><i></i><i></i><i></i></div></div>
+      <div class="ch-scroll"><div class="ch-list"></div><div class="ch-typing hidden"><i></i><i></i><i></i><span class="lv"></span></div></div>
+      <button class="ch-down hidden" data-tip="${tr('Aller au dernier message')} (${IS_MAC ? '⌘' : 'Ctrl+'}${tr('Fin')})">${svg('chev')}</button>
       <div class="ch-compose">
+        <div class="ch-agents hidden"></div>
         <div class="ch-dock hidden"></div>
         <div class="ch-imgs"></div>
         <div class="ch-slash hidden"></div>
@@ -121,6 +144,7 @@ class ChatView {
           <textarea rows="1" placeholder="${tr('Écris ton message…  (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)')}"></textarea>
           <div class="ch-row">
             <button class="ch-mode"></button>
+            <button class="ch-mode ch-model" data-tip="${tr('Modèle et effort')} (${IS_MAC ? '⌘⇧M' : tr('Ctrl+Maj+M')})"></button>
             <span class="ch-ctx hidden"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle class="v" cx="10" cy="10" r="8"/></svg><span></span></span>
             <button class="ch-compact hidden" data-tip="${tr('Résume la conversation pour libérer de la mémoire, sans perdre le fil')}">${svg('archive')}<span>${tr('Résumer')}</span></button>
             <span class="grow"></span>
@@ -143,40 +167,91 @@ class ChatView {
     pane.querySelector('.ch-term').onclick = () => chatToTerminal(this.tab);
     pane.querySelector('.ch-findbtn').onclick = () => this.openFind();
     this.modeBtn = pane.querySelector('.ch-mode'); this.modeBtn.onclick = () => this.modeMenu();
+    this.modelBtn = pane.querySelector('.ch-model'); this.modelBtn.onclick = () => this.modelMenu(); this.paintModel();
+    this.live = pane.querySelector('.ch-typing .lv');
+    this.setupScroll();
     this.ctxEl = pane.querySelector('.ch-ctx'); this.compactBtn = pane.querySelector('.ch-compact');
     this.compactBtn.onclick = () => this.send('/compact');
+    this.agBox = pane.querySelector('.ch-agents');
     this.dockEl = pane.querySelector('.ch-dock'); this.pend = [];
-    this.mode = !tab.agent && CH_KEEP.includes(S.settings.chat_mode) ? S.settings.chat_mode : 'default'; this.paintMode();
+    this.remote = project?.pseudo === 'machine' ? project.host : ''; // machine distante : toujours prudent au départ
+    this.mode = !tab.agent && !this.remote && CH_KEEP.includes(S.settings.chat_mode) ? S.settings.chat_mode : 'default'; this.paintMode();
     this.turn = 0; this.turnFiles = new Map(); this.editPending = new Map();
     this.setupFind();
     if (!this.tab.resumeHistory) this.welcome();
   }
   welcome() {
-    const a = this.tab.agent;
-    this.list.append(el(`<div class="ch-hello"><div class="mark brand-mark"></div><h3>${a ? esc(a.name) : tr('Que veux-tu faire dans « {name} » ?', { name: esc(this.p?.name || '') })}</h3>
-      <p>${a ? esc(a.role || '').slice(0, 200) : tr('Décris ta demande : l’IA lit le projet, modifie les fichiers et lance les commandes. Elle te demande la permission avant toute action sensible.')}</p>
-      ${a ? '' : `<div class="ch-sugg">${CH_SUGG.map(([icon, label], i) => `<button data-i="${i}">${svg(icon)}<span>${tr(label)}</span></button>`).join('')}</div>`}</div>`));
+    const a = this.tab.agent; const sugg = this.remote ? CH_SUGG_SSH : CH_SUGG;
+    this.list.append(el(`<div class="ch-hello"><div class="mark brand-mark"></div><h3>${a ? esc(a.name) : this.remote ? tr('Que veux-tu faire sur {name} ?', { name: esc(this.remote) }) : tr('Que veux-tu faire dans « {name} » ?', { name: esc(this.p?.name || '') })}</h3>
+      <p>${a ? esc(a.role || '').slice(0, 200) : this.remote ? tr('L’IA travaille directement sur la machine, par SSH. Elle te demande ton accord avant chaque commande.') : tr('Décris ta demande : l’IA lit le projet, modifie les fichiers et lance les commandes. Elle te demande la permission avant toute action sensible.')}</p>
+      ${a ? '' : `<div class="ch-sugg">${sugg.map(([icon, label], i) => `<button data-i="${i}">${svg(icon)}<span>${tr(label)}</span></button>`).join('')}</div>`}</div>`));
     this.list.querySelectorAll('.brand-mark').forEach((m) => typeof paintMark === 'function' && paintMark(m));
     this.list.querySelectorAll('.ch-sugg button').forEach((b) => (b.onclick = () => {
-      const [, , prompt, fillOnly] = CH_SUGG[+b.dataset.i];
+      const [, , prompt, fillOnly] = sugg[+b.dataset.i];
       if (fillOnly) { this.ta.value = tr(prompt); this.grow(); this.focus(); this.ta.selectionStart = this.ta.selectionEnd = this.ta.value.length; }
       else this.send(tr(prompt));
     }));
   }
   focus() { this.ta.focus(); }
   grow() { const ta = this.ta; ta.style.height = 'auto'; const max = parseFloat(getComputedStyle(ta).maxHeight) || 240; ta.style.height = Math.min(ta.scrollHeight + 1, max) + 'px'; ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden'; }
-  nearBottom() { const s = this.scroll; return s.scrollHeight - s.scrollTop - s.clientHeight < 120; }
-  stick(force) { if (force || this.wasNear) requestAnimationFrame(() => { this.scroll.scrollTop = this.scroll.scrollHeight; }); }
-  add(node, force) { this.wasNear = this.nearBottom(); this.list.querySelector('.ch-hello')?.remove(); this.list.append(node); this.stick(force); return node; }
+  /* ---------- défilement automatique ----------
+     La vue suit la conversation tant que l'utilisateur ne remonte pas lui-même ; elle reprend dès qu'il revient en bas.
+     On observe la taille du contenu plutôt que chaque ajout : images, schémas, cartes, demandes et onglets en arrière-plan compris. */
+  setupScroll() {
+    const s = this.scroll;
+    this.follow = true; this.lastTop = 0;
+    this.downBtn = this.pane.querySelector('.ch-down');
+    this.downBtn.onclick = () => { this.stick(true); this.focus(); };
+    s.addEventListener('scroll', () => {
+      if (!s.clientHeight) return; // onglet masqué
+      if (this.nearBottom()) this.follow = true;
+      else if (s.scrollTop < this.lastTop - 1) this.follow = false;
+      this.lastTop = s.scrollTop; this.paintDown();
+    });
+    // Ouvrir une carte ou une réflexion : on la laisse sous les yeux au lieu de filer en bas.
+    s.addEventListener('click', (e) => {
+      if (!e.target.closest('summary')) return;
+      this.follow = false;
+      setTimeout(() => { this.follow = this.nearBottom(); this.paintDown(); }, 60);
+    });
+    let shown = false;
+    new ResizeObserver(() => {
+      if (!s.clientHeight) { shown = false; return; }
+      if (!shown) { shown = true; if (!this.follow) s.scrollTop = this.lastTop; }
+      this.stick(); this.paintDown();
+    }).observe(s);
+    new ResizeObserver(() => { this.stick(); this.paintDown(); }).observe(this.list);
+  }
+  nearBottom() { const s = this.scroll; return s.scrollHeight - s.scrollTop - s.clientHeight < 40; }
+  stick(force) {
+    if (force) this.follow = true;
+    const s = this.scroll;
+    if (this.follow && s.clientHeight) { s.scrollTop = s.scrollHeight; this.lastTop = s.scrollTop; }
+  }
+  paintDown() { this.downBtn.classList.toggle('hidden', this.follow || this.nearBottom()); }
+  add(node, force) { this.list.querySelector('.ch-hello')?.remove(); this.list.append(node); this.stick(force); return node; }
   setBusy(b) {
     const t = this.tab;
-    if (b && !t.busy) t.busySince = Date.now();
+    if (b && !t.busy) { t.busySince = Date.now(); this.turnOut = 0; this.curOut = 0; this.curChars = 0; }
     t.busy = b;
     this.typing.classList.toggle('hidden', !b);
+    clearInterval(this.liveT);
+    if (b) { this.liveT = setInterval(() => this.paintLive(), 500); this.paintLive(); this.stick(); }
+    this.paintSend();
+    renderTabs(); renderProjects();
+  }
+  paintSend() {
+    const b = this.tab.busy;
     this.sendBtn.innerHTML = b && !this.ta.value.trim() ? svg('stopsq') : svg('send');
     this.sendBtn.dataset.tip = b && !this.ta.value.trim() ? tr('Arrêter') : tr('Envoyer');
-    this.sendBtn.classList.toggle('stop', b && !this.ta.value.trim());
-    renderTabs(); renderProjects();
+    this.sendBtn.classList.toggle('stop', !!b && !this.ta.value.trim());
+  }
+  /** Tokens écrits pendant la réponse : chiffre exact des messages finis, estimation (≈ 4 caractères) pour celui en cours. */
+  outTokens() { return (this.turnOut || 0) + Math.max(this.curOut || 0, Math.round((this.curChars || 0) / 4)); }
+  paintLive() {
+    const s = (Date.now() - (this.tab.busySince || Date.now())) / 1000; const out = this.outTokens();
+    this.live.textContent = [fmtDur(s), out ? tr('{n} tokens écrits', { n: fmtTok(out) }) : ''].filter(Boolean).join(' · ');
+    this.paintCtx();
   }
 
   /* ---------- saisie ---------- */
@@ -185,24 +260,38 @@ class ChatView {
       const items = [...this.slashBox.querySelectorAll('button')];
       let i = items.findIndex((b) => b.classList.contains('on'));
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[i]?.classList.remove('on'); i = (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; items[i]?.classList.add('on'); items[i]?.scrollIntoView({ block: 'nearest' }); return; }
-      if ((e.key === 'Enter' || e.key === 'Tab') && items[i]) { e.preventDefault(); items[i].click(); return; }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.isComposing && items[i]) { e.preventDefault(); this.pickSlash(items[i].dataset.c, e.key === 'Enter'); return; }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.slashBox.classList.add('hidden'); return; }
     }
     if (this.pend.length && this.dockKey(e)) return;
+    // Lire la conversation sans quitter la zone de saisie.
+    if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); this.scroll.scrollTop += (e.key === 'PageUp' ? -0.85 : 0.85) * this.scroll.clientHeight; return; }
+    if (modKey(e) && e.key === 'End') { e.preventDefault(); this.stick(true); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); return; }
     if (e.key === 'Escape' && this.tab.busy) { e.preventDefault(); e.stopPropagation(); this.stop(); }
   }
   updateSlash() {
     const v = this.ta.value;
     const m = /^\/([\w:.-]*)$/.exec(v);
-    this.setBusy(this.tab.busy);
+    this.paintSend();
     if (!m || !this.slash.length) { this.slashBox.classList.add('hidden'); return; }
     const q = m[1].toLowerCase();
-    const hits = this.slash.filter((c) => c.toLowerCase().includes(q)).slice(0, 12);
+    // D'abord les noms qui commencent par la saisie, puis ceux qui la contiennent.
+    const rank = (c) => { const n = c.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : (c.aliases || []).some((a) => a.startsWith(q)) ? 2 : n.includes(q) ? 3 : 9; };
+    const hits = this.slash.map((c) => [rank(c), c]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).map(([, c]) => c).slice(0, 12);
     if (!hits.length) { this.slashBox.classList.add('hidden'); return; }
-    this.slashBox.innerHTML = hits.map((c, i) => `<button class="${i === 0 ? 'on' : ''}" data-c="${esc(c)}">/${esc(c)}</button>`).join('');
-    this.slashBox.querySelectorAll('button').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); this.ta.value = '/' + b.dataset.c + ' '; this.slashBox.classList.add('hidden'); this.grow(); this.ta.focus(); }));
+    this.slashBox.innerHTML = hits.map((c, i) => `<button class="${i === 0 ? 'on' : ''}" data-c="${esc(c.name)}"><b>/${esc(c.name)}</b>${c.description ? `<small>${esc(c.description)}</small>` : ''}</button>`).join('');
+    this.slashBox.querySelectorAll('button').forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); this.pickSlash(b.dataset.c, true); }));
     this.slashBox.classList.remove('hidden');
+  }
+  /** Commande choisie : envoyée tout de suite si elle n'attend rien, sinon complétée pour y ajouter la suite. */
+  pickSlash(name, run) {
+    const c = this.slash.find((x) => x.name === name);
+    this.slashBox.classList.add('hidden');
+    const own = name === 'model' || name === 'effort';
+    this.ta.value = '/' + name + (run && c && (own || !c.argumentHint) ? '' : ' ');
+    this.grow(); this.ta.focus();
+    if (this.ta.value.endsWith(' ')) this.paintSend(); else this.submit();
   }
   async onPaste(e) {
     const items = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file' && i.type.startsWith('image/'));
@@ -228,6 +317,8 @@ class ChatView {
   async submit() {
     const text = this.ta.value.trim(); const images = this.images;
     if (!text && !images.length) return;
+    // « /model » et « /effort » seuls ouvrent le menu de Balise.
+    if (/^\/(model|effort)$/.test(text)) { this.ta.value = ''; this.grow(); this.slashBox.classList.add('hidden'); this.paintSend(); this.modelMenu(); return; }
     if (!this.tab.alive || !this.tab.id) { toast(tr('Cette session est terminée : relance-la pour continuer.'), 'info'); return; }
     this.ta.value = ''; this.images = []; this.renderImgs(); this.grow(); this.slashBox.classList.add('hidden');
     this.userBubble(text, images.map((i) => `data:${i.media};base64,${i.data}`));
@@ -272,17 +363,19 @@ class ChatView {
     this.modeBtn.dataset.tip = tr(m[2]);
   }
   modeMenu() {
-    showMenu(this.modeBtn, [{ label: tr('Mode de travail · retenu pour les prochaines sessions') },
+    showMenu(this.modeBtn, [{ label: this.remote ? tr('Mode de travail · pour cette session') : tr('Mode de travail · retenu pour les prochaines sessions') },
       ...Object.entries(CH_MODES).map(([k, [icon, label, sub]]) => ({ icon, text: tr(label), sub: tr(sub), on: k === this.mode, run: () => this.chooseMode(k) }))]);
   }
   /** Choix de l'utilisateur : avertissement la première fois pour « Tout autoriser », puis mémorisé. */
   async chooseMode(k) {
-    if (k === 'bypassPermissions' && !S.settings.chat_bypass_ok) {
+    if (k === 'bypassPermissions' && this.remote) {
+      if (!(await confirmBox(tr('Tout autoriser sur {name} ?', { name: this.remote }), tr('L’IA pourra lancer n’importe quelle commande sur {name} sans te demander, y compris supprimer des données ou couper un service. Balise ne peut pas annuler ce qui est fait sur la machine.', { name: esc(this.remote) }), tr('Tout autoriser'), true))) return false;
+    } else if (k === 'bypassPermissions' && !S.settings.chat_bypass_ok) {
       const ok = await confirmBox(tr('Tout autoriser ?'), tr('L’IA pourra modifier, créer ou supprimer des fichiers et lancer n’importe quelle commande sans te demander, jusqu’au bout de sa tâche. À réserver aux projets sauvegardés (Git ou sauvegarde Balise). Tu peux revenir à un mode plus prudent à tout moment.'), tr('Tout autoriser'), true);
       if (!ok) return false;
       S.settings.chat_bypass_ok = true;
     }
-    if (CH_KEEP.includes(k)) S.settings.chat_mode = k;
+    if (CH_KEEP.includes(k) && !this.remote) S.settings.chat_mode = k;
     invoke('save_settings', { settings: S.settings }).catch(() => {});
     await this.setMode(k);
     return true;
@@ -295,25 +388,120 @@ class ChatView {
     } catch (e) { this.mode = prev; this.paintMode(); toast(String(e), 'err'); }
   }
 
-  /** Change de modèle sans quitter la conversation (control_request set_model de Claude Code). */
+  /* ---------- modèle et effort ---------- */
+  /** Demande à Claude Code et attend sa réponse (rejetée en cas de refus ou sans réponse en 15 s). */
+  ask(subtype, params = {}) {
+    if (!this.tab.id || !this.tab.alive) return Promise.reject(new Error(tr('La session n’est pas encore prête.')));
+    const rid = `ui-${++this.seq}`;
+    return new Promise((ok, ko) => {
+      const t = setTimeout(() => { this.waits.delete(rid); ko(new Error(tr('Claude Code n’a pas répondu.'))); }, 15000);
+      this.waits.set(rid, { ok: (v) => { clearTimeout(t); ok(v); }, ko: (e) => { clearTimeout(t); ko(e); } });
+      invoke('chat_control', { id: this.tab.id, msg: { type: 'control_request', request_id: rid, request: { subtype, ...params } } })
+        .catch((e) => { this.waits.delete(rid); clearTimeout(t); ko(new Error(String(e))); });
+    });
+  }
+  onReply(r) {
+    const err = r.subtype === 'error' ? new Error(String(r.error || tr('Erreur inconnue'))) : null;
+    if (r.request_id === 'balise-init') { if (!err) this.onInit(r.response || {}); return; }
+    if (r.request_id === 'balise-model' || r.request_id === 'balise-effort') { if (err) this.note(err.message, 'err'); return; }
+    const w = this.waits.get(r.request_id); if (!w) return;
+    this.waits.delete(r.request_id);
+    err ? w.ko(err) : w.ok(r.response || {});
+  }
+  /** Session prête, avant même le premier message : commandes, modèles, réglages actifs, mémoire et quota. */
+  onInit(r) {
+    if (Array.isArray(r.commands)) this.slash = r.commands.filter((c) => c?.name);
+    if (Array.isArray(r.models)) this.models = r.models;
+    this.paintModel();
+    this.syncModel(); this.syncCtx(); this.syncQuota();
+    if (document.activeElement === this.ta) this.updateSlash();
+  }
+  /** Modèle et effort réellement appliqués par Claude Code. */
+  async syncModel() {
+    const s = await this.ask('get_settings').catch(() => null); if (!s?.applied) return;
+    this.model = s.applied.model || this.model; this.effort = s.applied.effort || '';
+    this.paintModel(); renderTermFoot(this.tab);
+  }
+  async syncCtx() {
+    const c = await this.ask('get_context_usage').catch(() => null); if (!c?.maxTokens) return;
+    this.ctxMax = c.maxTokens;
+    if (!this.tab.busy) this.ctxUsed = c.totalTokens || this.ctxUsed;
+    this.paintCtx(); renderTermFoot(this.tab);
+  }
+  /** Limites du forfait (abonnement Claude seulement), au plus une fois par minute pour toutes les sessions. */
+  async syncQuota(force) {
+    const prov = this.tab.provider || providerOf(null);
+    if (prov?.kind !== 'claude' || (!force && Date.now() - (S.quotaAt || 0) < 60000)) return;
+    S.quotaAt = Date.now();
+    const r = (await this.ask('get_usage').catch(() => null))?.rate_limits; if (!r) return;
+    const f = (x) => x && x.utilization != null ? { used_percentage: x.utilization_precise ?? x.utilization, resets_at: x.resets_at } : null;
+    setLiveLimits({ five_hour: f(r.five_hour), seven_day: f(r.seven_day) });
+  }
+  modelInfo(m = this.model) { return this.models.find((x) => x.value === m && x.value !== 'default') || this.models.find((x) => x.resolvedModel === m && x.value !== 'default') || null; }
+  paintModel() {
+    if (!this.modelBtn) return;
+    const m = this.model || this.tab.agent?.model || this.tab.provider?.model || '';
+    this.modelBtn.innerHTML = `${svg('spark')}<span>${esc(this.modelInfo(m)?.displayName || prettyModel(m) || tr('Modèle'))}${this.effort ? `<em>${esc(effortName(this.effort))}</em>` : ''}</span>${svg('chev')}`;
+  }
+  modelMenu(all = false) {
+    const prov = this.tab.provider || providerOf(null);
+    const own = !prov || prov.kind === 'claude' || prov.kind === 'anthropic';
+    const cur = this.modelInfo();
+    const fam = (v) => { const k = Object.keys(CH_FAMILIES).find((f) => v.includes(f)); return k ? tr(CH_FAMILIES[k]) : ''; };
+    let list;
+    if (own) {
+      list = this.models.filter((m) => m.value !== 'default' && (all || !m.overflow || m === cur)).map((m) => [m.value, m.displayName, m.overflow ? '' : fam(m.value), m === cur]);
+      if (!list.length) list = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map((x) => [...x, fam(x[0]), String(this.model).includes('-' + x[0] + '-')]);
+    } else list = [...new Set([prov.model, prov.small_model].filter(Boolean))].map((m) => [m, m, m === prov.model ? tr('Modèle principal de la connexion') : tr('Modèle rapide de la connexion'), m === this.model]);
+    const efforts = cur ? cur.supportedEffortLevels || [] : this.effort ? Object.keys(CH_EFFORTS) : [];
+    const more = own && !all && this.models.some((m) => m.overflow);
+    showMenu(this.modelBtn, [
+      { label: tr('Modèle') },
+      ...list.map(([k, name, sub, on]) => ({ icon: 'spark', text: name, sub, on, run: () => this.setModel(k) })),
+      more && { icon: 'more', text: tr('Tous les modèles…'), run: () => this.modelMenu(true) },
+      { icon: 'edit', text: tr('Autre modèle…'), run: async () => { const m = await promptBox(tr('Autre modèle'), this.model, tr('Nom exact du modèle')); if (m) this.setModel(m); } },
+      efforts.length && '-', efforts.length && { label: tr('Effort · {m}', { m: cur?.displayName || prettyModel(this.model) }) },
+      ...efforts.map((k) => ({ icon: 'gauge', text: effortName(k), sub: CH_EFFORTS[k] ? tr(CH_EFFORTS[k][1]) : '', on: k === this.effort, run: () => this.setEffort(k) })),
+    ], { keys: true, back: this.ta });
+  }
+  /** Retient le choix pour les prochaines sessions (sauf agent ou autre fournisseur, qui ont leur propre modèle). */
+  keep(key, v) {
+    const kind = (this.tab.provider || providerOf(null))?.kind;
+    if (this.tab.agent || (kind !== 'claude' && kind !== 'anthropic')) return;
+    S.settings[key] = v; invoke('save_settings', { settings: S.settings }).catch(() => {});
+  }
+  /** Change de modèle sans quitter la conversation ; s'applique au prochain message. */
   async setModel(model) {
-    if (!this.tab.id || !this.tab.alive) { toast(tr('La session n’est pas encore prête.'), 'err'); return; }
     try {
-      await invoke('chat_control', { id: this.tab.id, msg: { type: 'control_request', request_id: 'model-' + Date.now(), request: { subtype: 'set_model', model } } });
-      this.model = model; renderTermFoot(this.tab);
-      toast(tr('Modèle : {m}', { m: prettyModel(model) }), 'ok');
+      const r = await this.ask('set_model', { model });
+      this.model = r.model || model; this.paintModel(); renderTermFoot(this.tab);
+      this.keep('chat_model', model);
+      toast(tr('Modèle : {m}', { m: this.modelInfo()?.displayName || prettyModel(this.model) }), 'ok', null, 'chat-model');
+      this.syncModel(); this.syncCtx();
+    } catch (e) { toast(String(e?.message || e), 'err'); }
+  }
+  async setEffort(level) {
+    try {
+      await this.ask('apply_flag_settings', { settings: { effortLevel: level } });
+      await this.syncModel();
+      this.keep('chat_effort', level);
+      toast(tr('Effort : {e}', { e: effortName(this.effort || level) }), 'ok', null, 'chat-model');
     } catch (e) { toast(String(e?.message || e), 'err'); }
   }
 
   /* ---------- mémoire de la conversation ---------- */
   paintCtx() {
+    if (this.ctxMax && this.ctxUsed) {
+      const est = this.tab.busy && !this.curOut ? Math.round((this.curChars || 0) / 4) : 0;
+      this.ctx = Math.min(100, ((this.ctxUsed + est) / this.ctxMax) * 100);
+    }
     if (this.ctx == null) return;
     const pct = Math.round(this.ctx);
     this.ctxEl.classList.remove('hidden');
     this.ctxEl.classList.toggle('warn', pct >= 60); this.ctxEl.classList.toggle('full', pct >= 85);
     const c = 2 * Math.PI * 8;
     this.ctxEl.querySelector('.v').style.strokeDasharray = `${(c * pct) / 100} ${c}`;
-    this.ctxEl.querySelector('span').textContent = pct + ' %';
+    this.ctxEl.querySelector('span').textContent = fmtPct(pct) + (this.ctxUsed ? ' · ' + fmtTok(this.ctxUsed) : '');
     this.ctxEl.dataset.tip = tr('Mémoire de la conversation utilisée : {pct} %. Au-delà, l’IA résume automatiquement les échanges les plus anciens.', { pct });
     this.compactBtn.classList.toggle('hidden', pct < 60);
   }
@@ -354,7 +542,6 @@ class ChatView {
         if (typeof renderExplorer === 'function' && S.ipanel === 'files') renderExplorer();
       } catch (e) { toast(String(e), 'err'); }
     };
-    this.wasNear = this.nearBottom();
     this.aiBox().append(box);
     this.stick();
   }
@@ -366,8 +553,20 @@ class ChatView {
   }
 
   /* ---------- affichage ---------- */
+  /** Date du message affiché : celle de l'historique à la reprise, sinon maintenant. */
+  when() { return this.replaying ? this.at : Date.now(); }
+  /** Séparateur « lundi 3 mars » quand la conversation change de jour. */
+  daySep() {
+    const w = this.when(); if (w == null) return;
+    const d = new Date(w).toDateString(); if (d === this.day) return;
+    const first = !this.day; this.day = d;
+    if (first && d === new Date().toDateString()) return;
+    this.list.append(el(`<div class="ch-sep"><span>${esc(new Date(w).toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long' }))}</span></div>`));
+  }
+  stamp() { const w = this.when(); return `data-time="${esc(chTime(w))}" title="${w == null ? '' : esc(fmtDate(w))}"`; }
   userBubble(text, imgs = []) {
-    this.add(el(`<div class="ch-msg mine"><div class="ch-bub">${imgs.map((s) => `<img class="ch-img" src="${esc(s)}">`).join('')}${text ? `<div class="ch-txt">${esc(text)}</div>` : ''}</div></div>`), true);
+    this.daySep();
+    this.add(el(`<div class="ch-msg mine" ${this.stamp()}><div class="ch-bub">${imgs.map((s) => `<img class="ch-img" src="${esc(s)}">`).join('')}${text ? `<div class="ch-txt">${esc(text)}</div>` : ''}</div></div>`), !this.replaying);
   }
   note(text, kind = '') { return this.add(el(`<div class="ch-note ${kind}">${kind === 'err' ? svg('alert') : svg('info')}<span>${esc(text)}</span></div>`)); }
   aiBox() {
@@ -377,11 +576,17 @@ class ChatView {
     const m = this.add(el(`<div class="ch-msg bot"><div class="ch-av">${svg('spark')}</div><div class="ch-body"></div></div>`));
     return m.querySelector('.ch-body');
   }
-  textBlock() { const d = el('<div class="md ch-md"></div>'); this.wasNear = this.nearBottom(); this.aiBox().append(d); return d; }
+  textBlock() { const d = el(`<div class="md ch-md" ${this.stamp()}></div>`); this.aiBox().append(d); return d; }
+  /** Texte complet (historique, commande locale). `plain` : sortie de commande, mise en page conservée. */
+  fullText(text, plain) {
+    const d = this.textBlock();
+    if (plain) { d.classList.add('ch-cmd'); d.textContent = text; } else { d.innerHTML = mdSafe(chImgMd(text)); chDecorateCode(d, true); chImages(d, this.p?.path); }
+    this.stick();
+  }
   renderMd(b) {
     if (b.raf) { if (!b.done) return; cancelAnimationFrame(b.raf); }
     b.raf = requestAnimationFrame(() => {
-      b.raf = 0; this.wasNear = this.nearBottom();
+      b.raf = 0;
       b.el.innerHTML = mdSafe(chImgMd(b.text));
       chDecorateCode(b.el, b.done); chImages(b.el, this.p?.path);
       this.stick();
@@ -392,7 +597,7 @@ class ChatView {
     if (!c) {
       c = { id, name, input: input || {}, el: el(`<details class="ch-tool run"><summary><span class="ti"></span><span class="tv"></span><span class="tt mono"></span><span class="ts"></span></summary><div class="tb"></div></details>`) };
       this.tools.set(id, c);
-      this.wasNear = this.nearBottom();
+      c.el.title = fmtDate(this.when());
       this.aiBox().append(c.el);
       this.stick();
     }
@@ -402,13 +607,19 @@ class ChatView {
   }
   paintTool(c) {
     const h = chToolHead(c.name, c.input, this.p?.path);
+    const ag = isAgentTool(c.name) && [...this.agents.values()].find((a) => a.tool === c.id);
+    const done = ag ? ag.state !== 'run' : c.done; const err = ag ? ag.state === 'err' : c.err;
     c.el.querySelector('.ti').innerHTML = svg(h.icon);
     c.el.querySelector('.tv').textContent = h.verb;
     c.el.querySelector('.tt').textContent = h.target;
-    c.el.querySelector('.ts').innerHTML = c.done ? (c.err ? svg('x') : svg('check')) : '<i class="spin"></i>';
-    c.el.classList.toggle('run', !c.done); c.el.classList.toggle('err', !!c.err);
-    const body = chToolBody(c.name, c.input, c.done ? c.result : null, c.err);
+    c.el.querySelector('.ts').innerHTML = done ? (err ? svg('x') : svg(ag?.state === 'stop' ? 'stopsq' : 'check')) : '<i class="spin"></i>';
+    c.el.classList.toggle('run', !done); c.el.classList.toggle('err', !!err);
+    const body = ag ? agentCardBody(ag) : chToolBody(c.name, c.input, c.done ? c.result : null, c.err);
     c.el.querySelector('.tb').innerHTML = body;
+    if (ag) {
+      paintAgentHead(c, ag);
+      const o = c.el.querySelector('.ag-open'); if (o) o.onclick = () => openAgentRun({ ...ag, session: this.tab.sessionId, tab: this.tab }, this.tab.projectId);
+    }
     chImages(c.el, this.p?.path);
     if (c.name === 'Read' && CH_IMG_EXT.test(c.input?.file_path || '') && !c.el.dataset.opened) { c.el.open = true; c.el.dataset.opened = '1'; }
     c.el.classList.toggle('empty', !body);
@@ -422,11 +633,13 @@ class ChatView {
       case 'stream_event': if (!ev.parent_tool_use_id) this.onStream(ev.event); return;
       case 'assistant': return this.onAssistant(ev);
       case 'user': return this.onUser(ev);
+      case 'control_response': return this.onReply(ev.response || {});
       case 'control_request': return this.onControl(ev);
       case 'control_cancel_request': return this.dropAsk((x) => x.reqId === ev.request_id, tr('Annulé'));
       case 'result': return this.onResult(ev);
       case 'rate_limit_event': {
-        const r = ev.rate_limit_info || {};
+        const r = ev.rate_limit_info || {}; const w = r.unifiedWindows;
+        if (w) { const f = (x) => (x && x.utilization != null ? { used_percentage: x.utilization * 100, resets_at: x.resetsAt } : null); setLiveLimits({ five_hour: f(w.five_hour), seven_day: f(w.seven_day) }); }
         if (r.status && r.status !== 'allowed' && r.status !== 'allowed_warning') this.note(tr('Limite d’utilisation atteinte. Réessaie plus tard ({when}).', { when: r.resetsAt ? new Date(r.resetsAt * 1000).toLocaleTimeString(I18N.locale, { hour: 'numeric', minute: '2-digit' }) : '?' }), 'err');
         return;
       }
@@ -435,8 +648,9 @@ class ChatView {
   }
   onSystem(ev) {
     if (ev.subtype === 'init') {
-      this.slash = ev.slash_commands || [];
-      this.model = ev.model || this.model;
+      // Repli pour les versions de Claude Code sans « initialize » (noms seuls).
+      if (!this.slash.length) this.slash = (ev.slash_commands || []).map((name) => ({ name }));
+      if (ev.model && ev.model !== this.model) { this.model = ev.model; this.paintModel(); }
       this.apiKey = ev.apiKeySource && ev.apiKeySource !== 'none';
       if (ev.permissionMode && CH_MODES[ev.permissionMode] && ev.permissionMode !== this.mode) {
         // Mode choisi avant que la session ne soit prête : on l'applique maintenant.
@@ -444,14 +658,17 @@ class ChatView {
       }
       if (ev.session_id) this.tab.sessionId = ev.session_id;
       renderTermFoot(this.tab);
-    } else if (ev.subtype === 'api_retry') this.note(tr('Connexion difficile, nouvelle tentative…'));
+    } else if (ev.task_id) onAgentEvent(this, ev);
+    else if (ev.subtype === 'api_retry') this.note(tr('Connexion difficile, nouvelle tentative…'));
     else if (ev.subtype === 'compact_boundary') this.add(el(`<div class="ch-sep"><span>${tr('Conversation résumée pour libérer de la place')}</span></div>`));
   }
   onStream(e) {
     if (e.type === 'message_start') {
+      if (!this.tab.busy) this.setBusy(true); // l'IA reprend d'elle-même quand un agent en arrière-plan a fini
       const id = e.message?.id || 'm' + Date.now();
       this.cur = { id, blocks: new Map() }; this.msgs.set(id, this.cur);
-      if (e.message?.usage) this.usage = e.message.usage;
+      this.turnOut = (this.turnOut || 0) + (this.curOut || 0); this.curOut = 0; this.curChars = 0;
+      if (e.message?.usage) { this.usage = e.message.usage; this.ctxUsed = inputTok(this.usage); this.paintLive(); }
       return;
     }
     const m = this.cur; if (!m) return;
@@ -462,30 +679,34 @@ class ChatView {
       else if (cb.type === 'tool_use') { m.blocks.set(e.index, { type: 'tool', id: cb.id, json: '' }); this.toolCard(cb.id, cb.name, null); }
     } else if (e.type === 'content_block_delta') {
       const b = m.blocks.get(e.index); const d = e.delta || {}; if (!b) return;
-      if (d.type === 'text_delta') { b.text += d.text || ''; this.renderMd(b); }
-      else if (d.type === 'thinking_delta') { b.text += d.thinking || ''; b.el.querySelector('.md').textContent = b.text; }
-      else if (d.type === 'input_json_delta') b.json += d.partial_json || '';
+      if (d.type === 'text_delta') { b.text += d.text || ''; this.curChars += (d.text || '').length; this.renderMd(b); }
+      else if (d.type === 'thinking_delta') { b.text += d.thinking || ''; this.curChars += (d.thinking || '').length; b.el.querySelector('.md').textContent = b.text; }
+      else if (d.type === 'input_json_delta') { b.json += d.partial_json || ''; this.curChars += (d.partial_json || '').length; }
     } else if (e.type === 'content_block_stop') {
       const b = m.blocks.get(e.index); if (!b) return;
       if (b.type === 'thinking') { b.el.querySelector('summary span').textContent = tr('Réflexion'); if (!b.text.trim()) b.el.remove(); }
       if (b.type === 'text') { b.done = true; this.renderMd(b); }
       if (b.type === 'tool') { try { const c = this.tools.get(b.id); if (c && b.json) { c.input = JSON.parse(b.json); this.paintTool(c); } } catch {} }
-    } else if (e.type === 'message_delta' && e.usage) this.usage = { ...this.usage, ...e.usage };
+    } else if (e.type === 'message_delta' && e.usage) {
+      this.usage = { ...this.usage, ...e.usage };
+      this.curOut = e.usage.output_tokens || 0; this.ctxUsed = inputTok(this.usage) + this.curOut;
+      this.paintLive(); renderTermFoot(this.tab);
+    }
   }
   onAssistant(ev) {
     const msg = ev.message || {};
     this.trackEdits(msg.content);
     if (ev.parent_tool_use_id) { // sous-agent : ses actions s'affichent dans la carte de la tâche confiée
-      const parent = this.tools.get(ev.parent_tool_use_id);
       const uses = (msg.content || []).filter((b) => b.type === 'tool_use');
-      if (parent && uses.length) { parent.sub = (parent.sub || 0) + uses.length; const h = chToolHead(uses[uses.length - 1].name, uses[uses.length - 1].input, this.p?.path); parent.el.querySelector('.tt').textContent = `${h.verb} ${h.target}`.trim(); }
+      if (uses.length) onAgentAction(this, ev.parent_tool_use_id, uses);
       return;
     }
-    if (msg.usage) this.usage = msg.usage;
+    const local = msg.model === '<synthetic>'; // réponse d'une commande (/usage, /context…), sans appel à l'IA
+    if (msg.usage && !local) this.usage = msg.usage;
     const streamed = this.msgs.has(msg.id);
     for (const b of msg.content || []) {
       if (b.type === 'tool_use') this.toolCard(b.id, b.name, b.input);
-      else if (!streamed && b.type === 'text' && b.text) { const d = this.textBlock(); d.innerHTML = mdSafe(chImgMd(b.text)); chDecorateCode(d, true); chImages(d, this.p?.path); }
+      else if (!streamed && b.type === 'text' && b.text) this.fullText(b.text, local && !/^\s*(#|\|)/m.test(b.text));
     }
   }
   onUser(ev) {
@@ -503,13 +724,13 @@ class ChatView {
   }
   onResult(ev) {
     this.gotResult = true;
+    const out = this.outTokens(); const secs = (Date.now() - (this.tab.busySince || Date.now())) / 1000;
     this.setBusy(false);
     if (typeof ev.total_cost_usd === 'number') this.cost = ev.total_cost_usd;
     const mu = ev.modelUsage && Object.values(ev.modelUsage)[0];
-    if (this.usage && mu?.contextWindow) {
-      const u = this.usage; const used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
-      this.ctx = Math.min(100, (used / mu.contextWindow) * 100);
-    }
+    if (this.usage && !this.ctxMax && mu?.contextWindow) { this.ctxMax = mu.contextWindow; this.ctxUsed = inputTok(this.usage) + (this.usage.output_tokens || 0); }
+    if (out && !this.stopping) this.aiBox().append(el(`<div class="ch-meta">${esc([chTime(Date.now()), fmtDur(secs), tr('{n} tokens écrits', { n: fmtTok(out) })].join(' · '))}</div>`));
+    this.syncCtx(); this.syncQuota(); this.syncModel();
     if (this.stopping) { this.stopping = false; this.note(tr('Réponse arrêtée.')); }
     else if (ev.is_error) {
       const txt = String(ev.result || (ev.errors || []).join('\n') || tr('Erreur inconnue'));
@@ -524,17 +745,20 @@ class ChatView {
     const t = this.tab;
     const long = Date.now() - (t.busySince || Date.now()) > 12000;
     const hidden = !document.hasFocus() || currentTab() !== t || S.view !== 'work';
+    if (currentTab() !== t || S.view !== 'work') { t.fresh = true; renderOpen(); }
     if (long && hidden && S.settings.notify !== false) {
       const p = ctxOf(t.projectId);
       const msg = t.agent ? tr('{ai} a terminé dans « {name} »', { ai: t.agent.name, name: p?.name }) : tr('Tâche terminée dans « {name} »', { name: p?.name });
-      toast(msg, 'ok', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      toast(msg, 'ok', () => goTab(t));
       osNotify({ kind: 'done', title: t.agent ? tr('{ai} a terminé', { ai: t.agent.name }) : tr('Tâche terminée'), excerpt: [...this.list.querySelectorAll('.ch-md')].pop()?.innerText || '', tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
     if (t.taskId) reloadTasks().then(refreshTaskViews);
   }
   onExit({ code, stderr }) {
-    const t = this.tab; t.alive = false; this.setBusy(false);
+    const t = this.tab; t.alive = false; this.setBusy(false); endAgents(this);
+    for (const w of this.waits.values()) w.ko(new Error(tr('Session terminée')));
+    this.waits.clear();
     this.clearAsks(tr('Annulé'));
     const err = String(stderr || '').trim();
     if (!this.gotResult && err) this.note(err.split('\n').slice(-6).join('\n'), 'err');
@@ -643,7 +867,7 @@ class ChatView {
     item.wait = el(`<div class="ch-wait">${svg('clock')}<span>${tr('En attente de ta réponse, juste au-dessus de la zone de saisie')}</span></div>`);
     item.card?.el.after(item.wait);
     this.pend.push(item);
-    this.paintDock();
+    this.paintDock(); renderOpen();
     this.bell();
     const a = document.activeElement;
     if (this.pane.offsetParent && (!a || a === document.body || a === this.ta)) this.ta.focus();
@@ -651,11 +875,11 @@ class ChatView {
   doneAsk(item, icon, text) {
     if (item.wait) { item.wait.className = 'ch-wait dim'; item.wait.innerHTML = `${svg(icon)}<span>${esc(text)}</span>`; }
     this.pend = this.pend.filter((x) => x !== item);
-    this.paintDock();
+    this.paintDock(); renderOpen();
   }
   dropAsk(match, text) {
     for (const x of this.pend.filter(match)) { if (text) this.doneAsk(x, 'x', text); else { x.wait?.remove(); this.pend = this.pend.filter((y) => y !== x); } }
-    this.paintDock();
+    this.paintDock(); renderOpen();
   }
   clearAsks(text) { this.dropAsk(() => true, text); }
   paintDock() {
@@ -669,7 +893,7 @@ class ChatView {
   /** Texte tapé dans la zone de saisie, transmis avec un refus (puis effacé). */
   takeText() {
     const t = this.ta.value.trim();
-    if (t) { this.ta.value = ''; this.grow(); this.setBusy(this.tab.busy); }
+    if (t) { this.ta.value = ''; this.grow(); this.paintSend(); }
     return t;
   }
   /** Raccourcis de la demande affichée : Entrée = oui, Ctrl/⌘+Entrée = toujours, Échap = non, 1-9 = choix. */
@@ -692,7 +916,7 @@ class ChatView {
     if (!document.hasFocus() || currentTab() !== t || S.view !== 'work') {
       const p = ctxOf(t.projectId);
       const msg = tr('L’IA attend ta réponse dans « {name} »', { name: p?.name || '' });
-      toast(msg, 'info', () => { selectProject(t.projectId); setView('work'); S.activeTab[t.projectId] = t; renderTabs(); showCurrent(); });
+      toast(msg, 'info', () => goTab(t));
       osNotify({ kind: 'wait', title: tr('L’IA attend ta réponse'), excerpt: this.pend[0]?.summary || this.dockEl?.querySelector('.ph, .pd, .dsc')?.innerText || '', tab: t });
       if (!document.hasFocus()) WIN.requestUserAttention(2).catch(() => {});
     }
@@ -779,6 +1003,7 @@ class ChatView {
     holder.innerHTML = '';
     for (const r of rows) {
       const c = r.message?.content;
+      this.at = r.timestamp || null;
       if (r.type === 'user') {
         if (typeof c === 'string') { const u = chStripNote(c); if (!u.startsWith('<') && u.trim()) this.userBubble(u); continue; }
         if (Array.isArray(c)) {
@@ -789,13 +1014,14 @@ class ChatView {
       } else if (r.type === 'assistant' && Array.isArray(c)) {
         this.trackEdits(c);
         for (const b of c) {
-          if (b.type === 'text' && b.text) { const d = this.textBlock(); d.innerHTML = mdSafe(chImgMd(b.text)); chDecorateCode(d, true); chImages(d, this.p?.path); }
+          if (b.type === 'text' && b.text) this.fullText(b.text, r.message.model === '<synthetic>');
           else if (b.type === 'tool_use') { const card = this.toolCard(b.id, b.name, b.input); card.done = true; this.paintTool(card); }
         }
       }
     }
     holder.append(mark, ...keep);
     this.replaying = false; this.editPending.clear();
+    if ([...this.tools.values()].some((c) => isAgentTool(c.name))) adoptAgents(this, sid);
     this.stick(true);
   }
 }
@@ -915,7 +1141,7 @@ async function openChatTab(p, kind, opts, agent, provider, title) {
   (S.chatPending[r.id] || []).forEach((ev) => view.onEvent(ev)); delete S.chatPending[r.id];
   if (r.first) { view.userBubble(r.first.length > 600 ? r.first.slice(0, 600) + '…' : r.first); view.setBusy(true); }
   renderProjects();
-  view.focus();
+  if (!opts.quiet) view.focus();
 }
 
 function onChatEvent({ id, ev }) {

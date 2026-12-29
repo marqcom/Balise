@@ -96,6 +96,39 @@ function showUpdate(u, force = false) {
   };
 }
 
+/* ---------- « Quoi de neuf » : une fois, au premier lancement d'une nouvelle version ---------- */
+/** Nouveautés et corrections de la version installée, dans la langue de l'interface (null si la note en décrit une autre). */
+async function versionNews() {
+  const raw = (await invoke('release_notes')).replace(/\r\n/g, '\n').replace(CRITICAL_TAG, '');
+  if (!raw.includes(`**Balise ${S.version}**`)) return null;
+  const [en, fr] = raw.split('\n---\n');
+  const items = ((I18N.lang === 'fr' && fr) || en).split('\n').filter((l) => l.startsWith('- '));
+  const isFix = (l) => /^- (Corrigé|Fixed)\s*:/.test(l);
+  return { news: items.filter((l) => !isFix(l)), fixes: items.filter(isFix).map((l) => l.replace(/^- (Corrigé|Fixed)\s*:\s*/, '- ')) };
+}
+async function openNews() {
+  const n = await versionNews().catch(() => null);
+  if (!n || !(n.news.length + n.fixes.length) || UPDATE.open) return false;
+  UPDATE.open = true; // une mise à jour trouvée entre-temps attend la fermeture
+  const v = modal({
+    title: tr('Quoi de neuf dans {app} {v}', { app: appName(), v: S.version }), size: 'news',
+    body: `${n.news.length ? `<div class="md">${mdSafe(n.news.join('\n'))}</div>` : ''}${n.fixes.length ? `<details class="adv" ${n.news.length ? '' : 'open'}><summary>${trn(n.fixes.length, '{n} correction', '{n} corrections')}</summary><div class="md">${mdSafe(n.fixes.join('\n'))}</div></details>` : ''}`,
+    buttons: [{ label: tr('C’est parti'), cls: 'pri' }],
+    onClose: () => { UPDATE.open = false; if (UPDATE.last && UPDATE.dismissed !== UPDATE.last.version) showUpdate(UPDATE.last); },
+  });
+  v.querySelector('.mfoot .btn').focus();
+  return true;
+}
+/** `known` : Balise a déjà servi sur ce poste. Une première installation n'a pas de « nouveautés ». */
+async function newsAfterUpdate(known) {
+  const seen = S.settings.seen_version || '';
+  if (seen === S.version) return;
+  const newer = !seen || S.version.localeCompare(seen, 'en', { numeric: true }) > 0;
+  if (known && newer) await openNews();
+  S.settings.seen_version = S.version;
+  invoke('save_settings', { settings: S.settings }).catch((e) => console.error(e));
+}
+
 if (window.__TAURI__?.event) {
   window.__TAURI__.event.listen('update-progress', ({ payload }) => {
     const bar = document.querySelector('.upd-bar i'), msg = document.querySelector('.upd-msg');

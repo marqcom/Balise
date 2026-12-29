@@ -31,7 +31,7 @@ pub fn ssh_client_present() -> bool {
 fn inside(p: &Path, base: &Path) -> bool {
     is_under(p, base) && !p.to_string_lossy().contains("..")
 }
-fn safe_name(s: &str) -> bool {
+pub fn safe_name(s: &str) -> bool {
     !s.is_empty() && s.len() < 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c)) && !s.starts_with('.') && !s.starts_with('-')
 }
 
@@ -287,6 +287,60 @@ pub fn ssh_auth_test(name: &str) -> Value {
             json!({"ok": false, "message": if hint.is_empty() { e } else { format!("{hint} ({e})") }})
         }
         Err(e) => json!({"ok": false, "message": e}),
+    }
+}
+
+/// Arguments ssh qui ajoutent la clé publique de cet ordinateur aux clés autorisées d'une machine
+/// (comme ssh-copy-id, absent de Windows). Crée une clé ed25519 s'il n'y en a aucune.
+pub fn ssh_setup_args(name: &str) -> Result<Vec<String>, String> {
+    if !safe_name(name) {
+        return Err("Hôte SSH invalide".into());
+    }
+    let cfg = ssh_dir().join("config").to_string_lossy().to_string();
+    let base: Vec<String> = if Path::new(&cfg).exists() { vec!["-F".into(), cfg] } else { vec![] };
+    let mut g: Vec<&str> = base.iter().map(String::as_str).collect();
+    g.extend(["-G", name]);
+    let (_, out, _) = run_full("ssh", &g, None, None)?;
+    // Clés que ssh proposera à cette machine, dans l'ordre.
+    let ids: Vec<PathBuf> = out.lines().filter_map(|l| l.strip_prefix("identityfile ")).map(|f| {
+        let f = f.trim().trim_matches('"');
+        match f.strip_prefix("~/").or_else(|| f.strip_prefix("~\\")) { Some(r) => home().join(r), None => PathBuf::from(f) }
+    }).collect();
+    let public = |p: &Path| PathBuf::from(format!("{}.pub", p.to_string_lossy()));
+    let file = match ids.iter().find(|p| p.exists() && public(p).exists()) {
+        Some(p) => public(p),
+        None if ids.is_empty() || ids.iter().any(|p| p.file_name().map(|n| n == "id_ed25519").unwrap_or(false)) => {
+            ssh_keygen("id_ed25519", "balise", "ed25519")?;
+            ssh_dir().join("id_ed25519.pub")
+        }
+        None => return Err("La clé choisie pour cette machine est introuvable : modifie l'hôte dans Outils › Machines (SSH).".into()),
+    };
+    let key = std::fs::read_to_string(&file).map_err(e2s)?.trim().to_string();
+    let mut args = base;
+    args.extend([name.to_string(), setup_command(&key)?]);
+    Ok(args)
+}
+
+/// Commande lancée sur la machine : ajoute la clé si elle n'y est pas déjà, sans toucher aux autres.
+fn setup_command(key: &str) -> Result<String, String> {
+    if !key.starts_with("ssh-") && !key.starts_with("ecdsa-") && !key.starts_with("sk-") || !key.chars().all(|c| c.is_alphanumeric() || " +/=@._-:".contains(c)) {
+        return Err("Clé publique illisible.".into());
+    }
+    Ok(format!("umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && {{ grep -qxF '{key}' ~/.ssh/authorized_keys || printf '\\n%s\\n' '{key}' >> ~/.ssh/authorized_keys; }}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commande_de_depot_de_cle() {
+        let c = setup_command("ssh-ed25519 AAAAC3+/x= moi@pc").unwrap();
+        assert!(c.contains("grep -qxF 'ssh-ed25519 AAAAC3+/x= moi@pc'") && c.contains(r"printf '\n%s\n'"));
+        for bad in ["", "rm -rf /", "ssh-ed25519 AAAA'; reboot; '", "ssh-rsa AAAA $(id)", "ssh-rsa AAAA\nssh-rsa BBBB"] {
+            assert!(setup_command(bad).is_err(), "{bad}");
+        }
+        assert!(ssh_setup_args("-oProxyCommand=x").is_err());
     }
 }
 
@@ -651,8 +705,13 @@ pub fn plugin_action(key: &str, action: &str) -> Result<(), String> {
 }
 
 pub fn subagents() -> Value {
+    subagents_in(&claude_dir().join("agents"))
+}
+
+/// Sous-agents définis dans un dossier (~/.claude/agents, ou .claude/agents d'un projet).
+pub fn subagents_in(dir: &Path) -> Value {
     let mut out = vec![];
-    if let Ok(rd) = std::fs::read_dir(claude_dir().join("agents")) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             if e.path().extension().map(|x| x == "md").unwrap_or(false) {
                 let t = std::fs::read_to_string(e.path()).unwrap_or_default();
