@@ -18,3 +18,8 @@ updates:
     schedule: { interval: weekly }
     groups:
       actions: { patterns: ["*"] }
+    ignore:
+      # La v1 renomme l'archive macOS et met des adresses api.github.com dans latest.json :
+      # les scripts d'installation (scripts/install-*) ne les reconnaissent pas. À adapter ensemble.
+      - dependency-name: tauri-apps/tauri-action
+        update-types: ["version-update:semver-major"]
